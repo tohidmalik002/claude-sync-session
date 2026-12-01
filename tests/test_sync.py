@@ -76,7 +76,7 @@ class TwoPCs(unittest.TestCase):
         self.assertTrue((got["transcript"].parent / CID / "custom-title.json").exists())
 
         entry = json.loads(got["entry"].read_text(encoding="utf-8"))
-        self.assertEqual(entry["title"], "\u21c5 Demo chat")
+        self.assertEqual(entry["title"], "\U0001f503 Demo chat")
         self.assertEqual(entry["cwd"], B_DIR)
         self.assertEqual(entry["remoteMcpServersConfig"], [])
         self.assertNotIn("bridgeSessionIds", entry)

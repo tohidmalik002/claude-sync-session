@@ -37,7 +37,7 @@ A small window opens (your passphrase is typed there, never in a session):
 
 | Command | What it does |
 |---|---|
-| `/sync-session` | Start syncing this session (its title gets ⇅ at the front) |
+| `/sync-session` | Start syncing this session (its title gets 🔃 at the front) |
 | `/sync-session continue` | On another PC, in the same project folder: pick a synced session to continue here |
 | `/sync-session sync` | Bring every synced session up to date now |
 | `/sync-session stop` | Stop syncing this session; each PC keeps its copy |

@@ -89,7 +89,7 @@ class OnePC(unittest.TestCase):
                 self.assertNotIn("arrived", out)
                 self.assertNotIn("both PCs", out)
             # Whoever ran, the new turn reached the storage; a later sync finds nothing new.
-            self.assertEqual(self.cli("sync"), "All synced sessions are up to date.")
+            self.assertEqual(self.cli("sync").splitlines()[0], "All synced sessions are up to date.")
 
         self.assertFalse((Path(self.env["SESSION_SYNC_HOME"]) / "pending.json").exists())
         clone = Path(self.env["SESSION_SYNC_HOME"]) / "cache" / "github"

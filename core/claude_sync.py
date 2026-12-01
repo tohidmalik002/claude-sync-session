@@ -16,7 +16,8 @@ HOME = Path.home()
 CLAUDE_DIR = HOME / ".claude"
 PROJECTS_DIR = CLAUDE_DIR / "projects"
 SYNC_HOME = HOME / ".claude-sync"
-MARK = "⇅"  # ⇅
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from marks import MARK, marked_title, plain_title  # noqa: E402
 
 
 # ---------------------------------------------------------------- discovery
@@ -250,8 +251,9 @@ def cmd_start(args, chats):
             if result["sent"] else "Nothing new to upload.")
     if extras:
         sent += f" Instructions/memory: {extras} uploaded."
-    head = f"{MARK} Syncing \"{chat['title']}\"." if first else f"{MARK} \"{chat['title']}\" is synced."
-    rename = "" if chat["title"].startswith(MARK) else f"\n@@title\t{chat['local_id']}\t{MARK} {chat['title']}"
+    plain = plain_title(chat["title"])
+    head = f"{MARK} Syncing \"{plain}\"." if first else f"{MARK} \"{plain}\" is synced."
+    rename = retitle(chat, marked_title(chat["title"]))
     return (f"{head}\n{sent}\n"
             f"On your other PC: open the {sync.project_name(chat['cwd'])} folder and run /sync-session continue."
             + rename)
@@ -301,7 +303,7 @@ def cmd_continue(args, chats):
     # Other devices' memory and CLAUDE.md for this project, straight away.
     extras = sync.pull_extras(store, key, cfg["device"], {m.get("project"): here["cwd"]}, cfg.get("options") or {})
     also = f" Instructions/memory from your other devices: {extras} received." if extras else ""
-    return (f"{MARK} \"{got['title']}\" is ready on this PC ({got['bytes'] / 2**20:.1f} MB).{also}\n"
+    return (f"{MARK} \"{plain_title(got['title'])}\" is ready on this PC ({got['bytes'] / 2**20:.1f} MB).{also}\n"
             f"Quit Claude from the tray icon and reopen it to see it in the left panel.")
 
 
@@ -314,8 +316,15 @@ def followed(cfg: dict, chats: list[dict]) -> list[dict]:
         c = max(here, key=lambda c: c["last"]) if here else None
         out.append({"cli_id": cid, "folder": meta.get("folder", ""), "cwd": meta.get("folder", ""),
                     "project": meta.get("project", "?"), "title": c["title"] if c else meta.get("project", "?"),
-                    "entry": c["entry"] if c else None})
+                    "entry": c["entry"] if c else None, "local_id": c["local_id"] if c else None})
     return out
+
+
+def retitle(chat: dict, title: str) -> str:
+    """A rename request for the hook (a line "@@title<TAB>local_id<TAB>title"), when needed."""
+    if not chat.get("local_id") or chat.get("title") == title:
+        return ""
+    return f"\n@@title\t{chat['local_id']}\t{title}"
 
 
 def _sync(args, chats, only_current: bool) -> tuple[list[tuple[dict, str]], int, int]:
@@ -356,13 +365,16 @@ SAYS = {
 
 def cmd_sync_all(args, chats, only_current=False):
     results, sent, got = _sync(args, chats, only_current)
-    lines = [f"  {cut(f['title'], 40):<40}  {SAYS.get(r, r)}" for f, r in results if r != "same"]
+    shown = [(f, plain_title(f["title"])) for f, _ in results]
+    lines = [f"  {cut(t, 40):<40}  {SAYS.get(r, r)}" for (f, t), (_, r) in zip(shown, results) if r != "same"]
+    # Synced titles carry the current marker (older ones had ⇅ or ⇄).
+    renames = "".join(retitle(f, marked_title(f["title"])) for f, _ in results)
     if args.quiet:
-        return "\n".join(l.strip() for l in lines)
+        return ("\n".join(l.strip() for l in lines) + renames).strip("\n")
     if not results:
         return "No sessions are synced on this PC yet."
     extras = f"\nInstructions/memory: {sent} sent, {got} received." if (sent or got) else ""
-    return ("Synced sessions:\n" + "\n".join(lines) if lines else "All synced sessions are up to date.") + extras
+    return ("Synced sessions:\n" + "\n".join(lines) if lines else "All synced sessions are up to date.") + extras + renames
 
 
 def cmd_opened(args, chats):
@@ -440,8 +452,8 @@ def cmd_stop(args, chats):
             sync.write_manifest(store, key, manifest)
             store.publish(f"stop: {cfg['device']} stopped {chat['cli_id'][:8]}")
     retrying(store, leave)
-    plain = chat["title"].removeprefix(MARK).strip()
-    rename = f"\n@@title\t{chat['local_id']}\t{plain}" if chat["title"].startswith(MARK) else ""
+    plain = plain_title(chat["title"])
+    rename = retitle(chat, plain)
     return f"Stopped syncing \"{plain}\". This PC keeps its copy." + rename
 
 
@@ -507,7 +519,7 @@ def cmd_background(args, chats):
     notable = [(f, r) for f, r in results if r not in ("same", "sent")]
     for f, r in notable:
         if r == "received" or r.startswith("fork"):
-            desktop.toast(f"{MARK} {cut(f['title'], 60)}",
+            desktop.toast(f"{MARK} {cut(plain_title(f['title']), 60)}",
                           f"{SAYS.get(r, r).capitalize()}. Quit Claude from the tray and reopen to see it.")
     summary = ", ".join(f"{f['cli_id'][:8]}={r}" for f, r in results) or "nothing synced"
     return f"[{stamp}] {summary}; extras sent {sent}, received {got}"

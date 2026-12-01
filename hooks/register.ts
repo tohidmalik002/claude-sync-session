@@ -94,9 +94,9 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     void (async () => {
-      const said = await core($, ['sync-this', '--quiet'])
+      const said = (await applyRenames($, await core($, ['sync-this', '--quiet']))).trim()
       if (!said) return
-      $.ui.toast(`⇅ ${said}`, { timeoutMs: 8_000 })
+      $.ui.toast(`🔃 ${said}`, { timeoutMs: 8_000 })
       // Match the core's own status phrases only, never a session title that happens to say "fork".
       if (/ {2}(new messages arrived|both PCs added messages)/.test(said))
         await offerRestart($, 'New messages arrived from your other PC.')

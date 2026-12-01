@@ -293,7 +293,7 @@ def _remember(cid: str, pieces_meta: dict, length: int) -> None:
 
 # ---------------------------------------------------------------- pull one chat
 
-MARK = "⇅"
+from marks import MARK, marked_title, plain_title  # noqa: E402,F401
 
 
 def available_chats(store, key: bytes, device: str, have: set[str]) -> list[dict]:
@@ -327,7 +327,7 @@ def _sidebar_for_here(raw: bytes, cwd: str) -> dict:
     d["remoteMcpServersConfig"] = []        # the other account's connectors
     d["isArchived"] = False
     title = d.get("title") or "Synced session"
-    d["title"] = title if title.startswith(MARK) else f"{MARK} {title.lstrip(chr(0x21c4)).strip()}"
+    d["title"] = marked_title(title)
     d["titleSource"] = "user"
     return d
 
@@ -441,7 +441,7 @@ def save_fork(history: bytes, cid: str, cwd: str, account_dir: Path | None, titl
         if olds:
             d = json.loads(olds[0].read_text(encoding="utf-8"))
             new_local = f"local_{uuid.uuid4()}"
-            base_title = (title or d.get("title") or "chat").lstrip(MARK).strip()
+            base_title = plain_title(title or d.get("title") or "chat")
             d.update(sessionId=new_local, cliSessionId=new_cid, lastAssistantCliSessionId=new_cid,
                      title=f"{base_title} (fork, {source})", titleSource="user", isArchived=False)
             d.pop("bridgeSessionIds", None)
