@@ -1,6 +1,6 @@
 # session-sync
 
-A Claude Code plugin that keeps chosen chats in sync across your devices. Type `/sync-session` in a chat on one PC and continue it on another: its history, title and place in the desktop app's left panel follow you, in both directions, until you stop it.
+A Claude Code plugin that keeps chosen Claude Code sessions in sync across your devices. Type `/sync-session` in a session on one PC and continue it on another: its history, title and place in the desktop app's left panel follow you, in both directions, until you stop it.
 
 - **No tokens used.** Every command and every sync is answered by the plugin and a small Python script, never by the model. It works even when your usage limit is reached.
 - **Encrypted.** Chats are split into pieces, compressed and encrypted on your PC (AES-256-GCM, key from your passphrase via scrypt) before upload. The storage only ever sees scrambled files.

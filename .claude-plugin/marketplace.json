@@ -1,6 +1,6 @@
 {
   "name": "claude-sync-session",
-  "description": "session-sync: keep chosen Claude Code chats in sync across your devices, encrypted, with no tokens used.",
+  "description": "session-sync: keep chosen Claude Code sessions in sync across your devices, encrypted, with no tokens used.",
   "owner": { "name": "Touhid Mullick" },
   "plugins": [{ "name": "session-sync", "source": "./" }]
 }

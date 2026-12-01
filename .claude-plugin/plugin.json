@@ -1,7 +1,7 @@
 {
   "name": "session-sync",
   "version": "0.1.0",
-  "description": "Type /sync-session to keep a chat in sync across your devices. Answered locally, so it uses no tokens.",
+  "description": "Type /sync-session to keep chosen Claude Code sessions in sync across your devices. Answered locally, so it uses no tokens.",
   "author": { "name": "Touhid Mullick" },
   "license": "MIT",
   "repository": "https://github.com/tohidmalik002/claude-sync-session",
