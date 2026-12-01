@@ -14,6 +14,11 @@ class StoreError(Exception):
     pass
 
 
+class StoreConflict(StoreError):
+    """Our commit couldn't be replayed on the newer storage. Nothing was pushed; the caller can
+    refresh() (dropping the commit) and work it out again from the newer copy."""
+
+
 class GitStore:
     def __init__(self, remote: str, cache: Path, branch: str = "main"):
         self.remote, self.dir, self.branch = remote, cache, branch
@@ -87,5 +92,5 @@ class GitStore:
             self._git("fetch", "--quiet", "origin", self.branch)
             if self._git("rebase", "--quiet", f"origin/{self.branch}", check=False).returncode != 0:
                 self._git("rebase", "--abort", check=False)
-                raise StoreError("another device changed the same files; sync again to merge")
+                raise StoreConflict("the storage changed while this upload was being sent; sync again")
         raise StoreError("couldn't push to the storage repo after several tries")

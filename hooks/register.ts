@@ -97,7 +97,9 @@ export const register: Register = on => {
       const said = await core($, ['sync-this', '--quiet'])
       if (!said) return
       $.ui.toast(`⇅ ${said}`, { timeoutMs: 8_000 })
-      if (/arrived|fork/.test(said)) await offerRestart($, 'New messages arrived from your other PC.')
+      // Match the core's own status phrases only, never a session title that happens to say "fork".
+      if (/ {2}(new messages arrived|both PCs added messages)/.test(said))
+        await offerRestart($, 'New messages arrived from your other PC.')
     })()
     return result
   })

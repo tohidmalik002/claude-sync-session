@@ -148,7 +148,9 @@ class SetupWindow:
 
     def work(self):
         try:
-            self.say(self.save())
+            with sync.sync_lock(wait=30):  # one sync at a time on this PC
+                done = self.save()
+            self.say(done)
             self.root.after(0, lambda: (self.cancel.configure(text="Close"), self.finish.pack_forget()))
         except Exception as err:
             self.say(f"✗ {err}", "red")
@@ -157,7 +159,7 @@ class SetupWindow:
     def save(self) -> str:
         options = {"global_claude_md": self.v_global.get(), "project_claude_md": self.v_project.get(),
                    "memory": self.v_memory.get(), "background": self.v_bg.get()}
-        cfg = self.cfg
+        cfg = self.cfg = sync.load_config()  # the latest, so sessions synced meanwhile aren't lost
         if not self.configured:
             base = clean_name(self.name.get() if self.name else "")
             if not base:

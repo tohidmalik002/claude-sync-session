@@ -115,6 +115,17 @@ def open_store(cfg: dict):
     return GitStore(backend["remote"], sync.sync_home() / "cache" / "github").open()
 
 
+def retrying(store, fn):
+    """Run fn(). If its upload clashed with a newer storage copy, take that copy and work it
+    out again once (nothing was pushed, and every step recomputes from the storage)."""
+    from store_git import StoreConflict
+    try:
+        return fn()
+    except StoreConflict:
+        store.refresh()
+        return fn()
+
+
 # ---------------------------------------------------------------- formatting
 
 def ago(ms: int) -> str:
@@ -225,9 +236,10 @@ def cmd_start(args, chats):
     if not chat["transcript"]:
         return "This session's history file isn't on this PC."
     store = open_store(cfg)
-    result = sync.push_chat(store, key, cfg["device"], chat)
-    extras = sync.push_extras(store, key, cfg["device"], {sync.project_name(chat["cwd"]): chat["cwd"]},
-                              cfg.get("options") or {})
+    result = retrying(store, lambda: sync.push_chat(store, key, cfg["device"], chat))
+    extras = retrying(store, lambda: sync.push_extras(store, key, cfg["device"],
+                                                      {sync.project_name(chat["cwd"]): chat["cwd"]},
+                                                      cfg.get("options") or {}))
     first = chat["cli_id"] not in (cfg.get("chats") or {})
     cfg.setdefault("chats", {})[chat["cli_id"]] = {
         "project": sync.project_name(chat["cwd"]), "folder": chat["cwd"],
@@ -283,10 +295,13 @@ def cmd_continue(args, chats):
         return (f"\"{m.get('title')}\" belongs to the {m.get('project')} project. "
                 f"Open that folder in Claude and run /sync-session continue there.")
     account_dir = Path(os.environ.get("SESSION_SYNC_ACCOUNT_DIR") or here["entry"].parent)
-    got = sync.pull_chat(store, key, cfg["device"], m["id"], here["cwd"], account_dir)
+    got = retrying(store, lambda: sync.pull_chat(store, key, cfg["device"], m["id"], here["cwd"], account_dir))
     cfg.setdefault("chats", {})[m["id"]] = {"project": m.get("project"), "folder": here["cwd"], "since": sync.now()}
     sync.save_config(cfg)
-    return (f"{MARK} \"{got['title']}\" is ready on this PC ({got['bytes'] / 2**20:.1f} MB).\n"
+    # Other devices' memory and CLAUDE.md for this project, straight away.
+    extras = sync.pull_extras(store, key, cfg["device"], {m.get("project"): here["cwd"]}, cfg.get("options") or {})
+    also = f" Instructions/memory from your other devices: {extras} received." if extras else ""
+    return (f"{MARK} \"{got['title']}\" is ready on this PC ({got['bytes'] / 2**20:.1f} MB).{also}\n"
             f"Quit Claude from the tray icon and reopen it to see it in the left panel.")
 
 
@@ -320,12 +335,12 @@ def _sync(args, chats, only_current: bool) -> tuple[list[tuple[dict, str]], int,
     for f in todo:
         account_dir = Path(os.environ.get("SESSION_SYNC_ACCOUNT_DIR") or (f["entry"].parent if f["entry"] else "."))
         try:
-            results.append((f, sync.sync_chat(store, key, cfg["device"], f, account_dir)))
+            results.append((f, retrying(store, lambda: sync.sync_chat(store, key, cfg["device"], f, account_dir))))
         except Exception as err:  # one chat failing doesn't stop the rest
             results.append((f, f"error: {err}"))
     projects = {f["project"]: f["folder"] for f in todo}
     options = cfg.get("options") or {}
-    sent = sync.push_extras(store, key, cfg["device"], projects, options)
+    sent = retrying(store, lambda: sync.push_extras(store, key, cfg["device"], projects, options))
     got = 0 if only_current else sync.pull_extras(store, key, cfg["device"], projects, options)
     return results, sent, got
 
@@ -357,22 +372,37 @@ def cmd_opened(args, chats):
     here = current_chat(chats, args.transcript)
     if not here or here["cli_id"] not in (cfg.get("chats") or {}) or not sync.load_key():
         return ""
-    results, _, _ = _sync(args, chats, only_current=True)
-    pending = sync._read_json(sync.sync_home() / "pending.json", {})
-    warn = None
-    p = pending.get(here["cli_id"])
-    if p:
-        started = claude_app_started()
-        if started and started > p["at"]:
-            pending.pop(here["cli_id"])  # the app was restarted since: the view is fresh
-            sync._write_json(sync.sync_home() / "pending.json", pending)
-        else:
-            warn = (f"{MARK} This session has newer messages from {p['from']} than this window shows. "
-                    f"Quit Claude from the tray and reopen before continuing, or the two copies will fork.")
-    store = open_store(cfg)
-    last = sync.read_manifest(store, sync.load_key()).get(here["cli_id"], {}).get("writer", "?")
     project = cfg["chats"][here["cli_id"]].get("project", "?")
+    try:
+        # Runs in the background of a new window, so it can wait for another run to finish.
+        with sync.sync_lock(wait=30):
+            _sync(args, chats, only_current=True)
+            warn = _pending_warning(cfg, here["cli_id"])
+            store = open_store(cfg)
+            last = sync.read_manifest(store, sync.load_key()).get(here["cli_id"], {}).get("writer", "?")
+    except sync.Busy:  # still brief Claude; the other run does the syncing
+        warn, last = None, "?"
     return json.dumps({"rules": sync.rules_text(cfg["device"], project, last), "warning": warn})
+
+
+def _pending_warning(cfg: dict, cid: str) -> str | None:
+    import sync
+    path = sync.sync_home() / "pending.json"
+    pending = sync._read_json(path, {})
+    p = pending.get(cid)
+    if not p:
+        return None
+    if p.get("from") == cfg.get("device"):  # this PC's own upload is never news
+        pending.pop(cid)
+        sync._write_json(path, pending)
+        return None
+    started = claude_app_started()
+    if started and started > p["at"]:
+        pending.pop(cid)  # the app was restarted since: the view is fresh
+        sync._write_json(path, pending)
+        return None
+    return (f"{MARK} This session has newer messages from {p['from']} than this window shows. "
+            f"Quit Claude from the tray and reopen before continuing, or the two copies will fork.")
 
 
 def claude_app_started() -> str | None:
@@ -399,14 +429,17 @@ def cmd_stop(args, chats):
     cfg["chats"].pop(chat["cli_id"])
     sync.save_config(cfg)
     store = open_store(cfg)
-    manifest = sync.read_manifest(store, key)
-    m = manifest.get(chat["cli_id"])
-    if m:
-        m["followers"] = [d for d in m.get("followers", []) if d != cfg["device"]]
-        if not m["followers"]:
-            m["stopped"] = True
-        sync.write_manifest(store, key, manifest)
-        store.publish(f"stop: {cfg['device']} stopped {chat['cli_id'][:8]}")
+
+    def leave():
+        manifest = sync.read_manifest(store, key)
+        m = manifest.get(chat["cli_id"])
+        if m:
+            m["followers"] = [d for d in m.get("followers", []) if d != cfg["device"]]
+            if not m["followers"]:
+                m["stopped"] = True
+            sync.write_manifest(store, key, manifest)
+            store.publish(f"stop: {cfg['device']} stopped {chat['cli_id'][:8]}")
+    retrying(store, leave)
     plain = chat["title"].removeprefix(MARK).strip()
     rename = f"\n@@title\t{chat['local_id']}\t{plain}" if chat["title"].startswith(MARK) else ""
     return f"Stopped syncing \"{plain}\". This PC keeps its copy." + rename
@@ -550,6 +583,26 @@ HELP = """/sync-session: keep chosen sessions in sync across your devices (no to
   /sync-session uninstall    remove the background task and this PC's settings"""
 
 
+# Commands that touch the storage clone, state.json or config.json run one at a time on a PC.
+# ("opened" takes the lock itself, so it can still brief Claude when busy.)
+LOCKED = {"start", "continue", "stop", "sync", "sync-this", "background", "dev-setup"}
+
+
+def locked(cmd: str, handler, args, chats) -> str:
+    import sync
+    automatic = cmd == "background" or (cmd == "sync-this" and args.quiet)
+    try:
+        # Automatic runs skip when busy: the run holding the lock covers them.
+        with sync.sync_lock(wait=0 if automatic else 30):
+            return handler(args, chats)
+    except sync.Busy:
+        if cmd == "background":
+            return f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] skipped: another sync was running"
+        if automatic:
+            return ""
+        return "Another sync is running on this PC right now. Try again in a minute."
+
+
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="sync-session", add_help=False)
     p.add_argument("command", nargs="?", default="start")
@@ -575,6 +628,8 @@ def main(argv: list[str]) -> int:
     try:
         if cmd in ("help", "-h", "--help"):
             out = HELP
+        elif cmd in LOCKED:
+            out = locked(cmd, handlers[cmd], args, chats)
         elif cmd in handlers:
             out = handlers[cmd](args, chats)
         else:

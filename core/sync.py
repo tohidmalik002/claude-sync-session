@@ -62,6 +62,61 @@ def _write_json(p: Path, data) -> None:
     tmp.replace(p)
 
 
+class Busy(Exception):
+    """Another session-sync run on this PC holds the lock."""
+
+
+class sync_lock:
+    """One sync at a time on this PC: every run that touches the storage clone, state.json or
+    config.json holds this. It's an OS file lock, so a crashed run never leaves it stuck.
+    Waits up to `wait` seconds, then raises Busy."""
+
+    def __init__(self, wait: float = 0.0):
+        self.wait, self.f = wait, None
+
+    def _try(self) -> bool:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def __enter__(self):
+        import time
+        p = sync_home() / "sync.lock"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        self.f = open(p, "a+b")
+        deadline = time.monotonic() + self.wait
+        while not self._try():
+            if time.monotonic() >= deadline:
+                self.f.close()
+                self.f = None
+                raise Busy("another session-sync run is busy on this PC")
+            time.sleep(0.2)
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        self.f.close()
+        self.f = None
+        return False
+
+
 def load_config() -> dict:
     return _read_json(sync_home() / "config.json", {})
 
@@ -204,6 +259,7 @@ def push_chat(store, key: bytes, device: str, chat: dict) -> dict:
     manifest = read_manifest(store, key)
     known = manifest.get(cid, {})
     if not sent and not gone and known.get("title") == chat["title"] and device in known.get("followers", []):
+        _remember(cid, new_meta, len(transcript_bytes_complete(transcript)))  # the storage has exactly this
         return {"pieces": len(pieces), "sent": 0, "bytes": 0, "published": False}
 
     store.write(f"{base}/meta.json", json.dumps(
@@ -359,6 +415,11 @@ def remote_pieces(store, cid: str) -> dict:
     return {n: m["fp"] for n, m in meta.items()}
 
 
+def remote_writer(store, cid: str) -> str:
+    """The device that uploaded the stored copy of one session."""
+    return json.loads(store.read(f"chats/{cid}/meta.json") or b"{}").get("writer", "")
+
+
 def _remote_history(store, key: bytes, cid: str, cwd: str) -> bytes:
     meta = json.loads(store.read(f"chats/{cid}/meta.json") or b"{}")
     names = sorted(n for n in meta.get("pieces", {}) if n.startswith("transcript/"))
@@ -390,6 +451,8 @@ def save_fork(history: bytes, cid: str, cwd: str, account_dir: Path | None, titl
 
 
 def add_pending(cid: str, title: str, source: str) -> None:
+    if source == (load_config().get("device") or ""):
+        return  # this PC's own upload is never news
     p = sync_home() / "pending.json"
     pending = _read_json(p, {})
     pending[cid] = {"title": title, "from": source, "at": now()}
@@ -416,6 +479,12 @@ def sync_chat(store, key: bytes, device: str, chat: dict, account_dir: Path | No
 
     if not theirs_changed and not grew:
         return "same"
+    if theirs_changed and remote_writer(store, cid) == device:
+        # The stored copy is this PC's own upload (e.g. state.json missed it). If this PC's history
+        # still contains it, nothing arrived: just upload whatever is newer here.
+        if local.startswith(_remote_history(store, key, cid, cwd)):
+            r = push_chat(store, key, device, {**chat, "cwd": cwd, "transcript": target})
+            return "sent" if r["published"] else "same"
     if not theirs_changed:  # only this PC moved on (or just housekeeping)
         push_chat(store, key, device, {**chat, "cwd": cwd, "transcript": target})
         return "sent"
@@ -507,8 +576,8 @@ def push_extras(store, key: bytes, device: str, projects: dict[str, str], option
                 sent += _put_if_changed(store, key, f"{base}/projects/{name}/CLAUDE.enc",
                                         bundle.pack_files(files), seen)
     if sent:
-        save_state(state)
         store.publish(f"extras: {device} instructions/memory ({sent})")
+        save_state(state)  # only once it's really in the storage
     return sent
 
 
