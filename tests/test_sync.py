@@ -180,7 +180,9 @@ class TwoWay(TwoPCs):
         self.assertTrue((copy / "style.md").exists())
         self.assertFalse((copy / "toolkit.md").exists())  # device-only note stays home
         rules = sync.rules_text("home-pc-b21e", "demo", "office-pc-7f3a")
-        self.assertIn("prefers tabs", rules)
+        self.assertIn(str(self.t / "b" / "claude" / "sync"), rules)  # where to find them
+        self.assertNotIn("prefers tabs", rules)  # not pasted into the session
+        self.assertLess(len(rules), 1000)
 
     def test_device_blocks_stripped(self):
         text = "shared\n<!-- device: office-pc-7f3a -->\nC:/tools\n<!-- /device -->\nmore\n"

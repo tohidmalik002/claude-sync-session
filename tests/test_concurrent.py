@@ -102,6 +102,25 @@ class OnePC(unittest.TestCase):
                           for n in sorted(sync.remote_pieces(store, CID)) if n.startswith("transcript/"))
         self.assertIn(b"answer 3", stored)
 
+    def note(self, device: str) -> None:
+        """What the app writes to the history when the hook adds a session-sync note."""
+        att = {"type": "plugin_note", "plugin": "session-sync",
+               "heldContent": [sync.rules_text(device, "demo", device)]}
+        with open(self.transcript, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "attachment", "attachment": att}) + "\n")
+
+    def opened(self) -> dict:
+        return json.loads(self.cli("opened", "--transcript", str(self.transcript)))
+
+    def test_note_only_when_the_pc_changed(self):
+        first = self.opened()["rules"]
+        self.assertIn(f"this PC: {DEVICE}", first)  # never noted yet
+        self.note(DEVICE)
+        self.assertIsNone(self.opened()["rules"])  # reopened on the same PC: nothing new to say
+        self.note("office-pc-test")  # the other PC opened it since
+        self.assertIn(f"this PC: {DEVICE}", self.opened()["rules"])
+        self.assertEqual(sync.last_noted_device(self.transcript), "office-pc-test")
+
     def test_busy_lock_skips_automatic_runs(self):
         with sync.sync_lock():
             with self.assertRaises(sync.Busy):

@@ -385,6 +385,8 @@ def cmd_opened(args, chats):
     if not here or here["cli_id"] not in (cfg.get("chats") or {}) or not sync.load_key():
         return ""
     project = cfg["chats"][here["cli_id"]].get("project", "?")
+    device = cfg["device"]
+    noted = sync.last_noted_device(Path(args.transcript)) if args.transcript else None
     try:
         # Runs in the background of a new window, so it can wait for another run to finish.
         with sync.sync_lock(wait=30):
@@ -394,7 +396,11 @@ def cmd_opened(args, chats):
             last = sync.read_manifest(store, sync.load_key()).get(here["cli_id"], {}).get("writer", "?")
     except sync.Busy:  # still brief Claude; the other run does the syncing
         warn, last = None, "?"
-    return json.dumps({"rules": sync.rules_text(cfg["device"], project, last), "warning": warn})
+    # The note stays in the session's history, so add it only when the PC changed: the last note
+    # named another PC, or the newest upload came from one.
+    changed = noted != device or last not in (device, "?")
+    rules = sync.rules_text(device, project, last if last != "?" else (noted or "?")) if changed else None
+    return json.dumps({"rules": rules, "warning": warn})
 
 
 def _pending_warning(cfg: dict, cid: str) -> str | None:

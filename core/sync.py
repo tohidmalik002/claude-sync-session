@@ -614,20 +614,36 @@ def pull_extras(store, key: bytes, device: str, projects: dict[str, str], option
     return got
 
 
-RULES = """This session is synced across devices with session-sync (this PC: {device}).
-- It may have been continued on another PC. Before using a file or folder the session mentions, check it exists here; check git status before trusting earlier code.
-- Servers, terminals and background jobs from the other PC are not running here.
-- Don't write PC-specific absolute paths or secrets into memory; tag a note `device: {device}` in its header if it only applies to this PC.
-- Other devices' instructions and memory are copied, read-only, under {sync_dir}. This PC's own CLAUDE.md and memory come first; read the other devices' files only when the session refers to something you don't know. Never edit them; save new memories only to this PC's memory.
-- Say at the start of your next reply which PC the session last came from ({last})."""
+# Kept short: it's added to the session only when the PC changes, and stays in its history.
+RULES = """session-sync: this session is synced across PCs (this PC: {device}; it last came from {last}).
+- Files, folders, servers and terminals the session mentions may be on the other PC: check before using them, and check git status before trusting earlier code.
+- Other PCs' memory and CLAUDE.md are read-only copies under {sync_dir}; read them only when the session refers to something you don't know. Save memories only to this PC's memory, without PC-specific paths or secrets (tag a note `device: {device}` if it only applies here).
+- Start your next reply by saying which PC the session last came from."""
+
+NOTED = re.compile(r"this PC: ([\w.-]+)[;)]")
 
 
 def rules_text(device: str, project: str, last_writer: str) -> str:
-    sync_dir = claude_dir() / "sync"
-    text = RULES.format(device=device, sync_dir=sync_dir, last=last_writer)
-    for dev_dir in sorted(sync_dir.glob("*")) if sync_dir.is_dir() else []:
-        index = dev_dir / project / f"memory.{dev_dir.name}" / "MEMORY.md"
-        if index.exists():
-            body = index.read_text(encoding="utf-8", errors="replace")[:6000]
-            text += f"\n\nMemory index from {dev_dir.name} ({index}):\n{body}"
-    return text
+    """The note for Claude. Other PCs' memory indexes stay in their files (read when needed)."""
+    return RULES.format(device=device, sync_dir=claude_dir() / "sync", last=last_writer)
+
+
+def last_noted_device(transcript: Path) -> str | None:
+    """The PC named in the newest session-sync note in a session's history, if any."""
+    try:
+        lines = transcript.read_bytes().splitlines()
+    except OSError:
+        return None
+    for raw in reversed(lines):
+        if b"plugin_note" not in raw or b"session-sync" not in raw:
+            continue
+        try:
+            att = json.loads(raw).get("attachment") or {}
+        except ValueError:
+            continue
+        if att.get("type") != "plugin_note" or att.get("plugin") != "session-sync":
+            continue
+        found = NOTED.findall(json.dumps(att, ensure_ascii=False))
+        if found:
+            return found[-1]
+    return None
