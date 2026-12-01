@@ -398,19 +398,56 @@ def cmd_stop(args, chats):
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 
 
+def setup_missing() -> list[str]:
+    """What this PC lacks for setup, as fix-it lines. Installs the one Python package itself."""
+    import importlib.util
+    import shutil
+    import subprocess
+    missing = []
+    if importlib.util.find_spec("tkinter") is None:
+        missing.append("Python's tkinter is missing: reinstall Python from python.org with "
+                       "\"tcl/tk and IDLE\" ticked.")
+    if importlib.util.find_spec("cryptography") is None:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--quiet", "cryptography"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            missing.append("Couldn't install the Python package cryptography. Run:  "
+                           f"\"{sys.executable}\" -m pip install cryptography")
+    if not shutil.which("git"):
+        missing.append("git isn't installed. Run:  winget install Git.Git")
+    if not shutil.which("gh"):
+        missing.append("GitHub CLI isn't installed. Run:  winget install GitHub.cli   then:  gh auth login")
+    return missing
+
+
 def cmd_setup(args, chats):
     """Open the setup window as its own process; the session only gets this note."""
     import subprocess
+    missing = setup_missing()
+    if missing:
+        return ("session-sync can't open setup yet. This PC needs:\n- " + "\n- ".join(missing) +
+                "\nThen restart Claude (so it sees the new programs) and run /sync-session setup again.")
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     exe = str(pythonw if pythonw.exists() else sys.executable)
     argv = [exe, str(PLUGIN_ROOT / "core" / "setup_window.py"), str(PLUGIN_ROOT)]
+    logs = SYNC_HOME / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    log_path = logs / "setup.log"
     flags = 0x00000008 | 0x00000200  # detached, own process group
+    with open(log_path, "w", encoding="utf-8") as log:
+        kw = dict(stdout=log, stderr=log, stdin=subprocess.DEVNULL, close_fds=True)
+        try:
+            proc = subprocess.Popen(argv, creationflags=flags | 0x01000000, **kw)  # + break away from Claude's job
+        except OSError:
+            proc = subprocess.Popen(argv, creationflags=flags, **kw)
     try:
-        subprocess.Popen(argv, creationflags=flags | 0x01000000, close_fds=True)  # + break away from Claude's job
-    except OSError:
-        subprocess.Popen(argv, creationflags=flags, close_fds=True)
-    return ("The session-sync setup window is open (it may be behind this window).\n"
-            "Type your passphrase there, never in a session.")
+        code = proc.wait(timeout=4)  # a healthy window is still open after 4 s
+    except subprocess.TimeoutExpired:
+        return ("The session-sync setup window is open. Look for \"session-sync setup\" on the taskbar.\n"
+                "Type your passphrase there, never in a session.")
+    tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-8:]
+    return (f"The setup window closed straight away (exit code {code}). What it said:\n" +
+            ("\n".join(tail) or "(nothing)") + f"\nFull log: {log_path}")
 
 
 def cmd_background(args, chats):

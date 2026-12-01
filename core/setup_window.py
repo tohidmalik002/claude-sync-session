@@ -195,6 +195,11 @@ class SetupWindow:
                 f"Run /sync-session in a session to sync it, or /sync-session continue to pick one from another PC.")
 
     def run(self):
+        # Opened from a background process, Windows would leave it behind the Claude app.
+        self.root.attributes("-topmost", True)
+        self.root.lift()
+        self.root.focus_force()
+        self.root.after(1500, lambda: self.root.attributes("-topmost", False))
         self.root.mainloop()
 
 
