@@ -85,6 +85,22 @@ def current_chat(chats: list[dict], transcript: str | None) -> dict | None:
     return max(matches, key=lambda c: c["last"]) if matches else None
 
 
+def folder_session(chats: list[dict], cwd: str) -> dict | None:
+    """For a session too new to be matched by its history: the newest left-panel entry
+    in this folder (or, failing that, the newest at all), which says where to put the new one.
+    The folder itself is where Claude runs this script: the session's own."""
+    if not cwd or not account_roots():
+        return None
+    norm = lambda p: os.path.normcase(os.path.normpath(p)) if p else ""
+    entries = [c for c in chats if c["entry"].exists()]
+    same = [c for c in entries if norm(c["cwd"]) == norm(cwd)]
+    pool = same or entries
+    if not pool:
+        return None
+    newest = max(pool, key=lambda c: c["entry"].stat().st_mtime)
+    return {**newest, "cwd": cwd}
+
+
 def load_config() -> dict:
     import sync
     return sync.load_config()
@@ -235,9 +251,10 @@ def cmd_continue(args, chats):
     key = sync.load_key()
     if not cfg.get("device") or not key:
         return "This PC isn't set up yet. Run /sync-session setup first."
-    here = current_chat(chats, args.transcript)
+    here = current_chat(chats, args.transcript) or folder_session(chats, os.getcwd())
     if not here:
-        return "Run this inside a session in the project folder you want to continue in."
+        return ("Run this inside a Claude desktop app session, opened in the project folder you want to "
+                "continue in.")
     store = open_store(cfg)
     have = set((cfg.get("chats") or {}).keys())
     offer = sync.available_chats(store, key, cfg["device"], have)
