@@ -1,13 +1,13 @@
 import type { Register } from 'claude-code'
 
 // session-sync: every command and sync is answered by these hooks and the
-// Python core alone, so no model call and no tokens. Only a synced chat gets a
+// Python core alone, so no model call and no tokens. Only a synced session gets a
 // short rules reminder for Claude when it opens.
 
 type Waiting = { id: string; title: string; project: string; writer: string; here: boolean }
 type Opened = { rules?: string; warning?: string | null }
 
-// Runs the Python core with the current chat's history path appended.
+// Runs the Python core with the current session's history path appended.
 async function core($: any, args: string[]): Promise<string> {
   const env = await $.process.hookEnv()
   const { transcriptPath } = await $.session.info()
@@ -29,7 +29,7 @@ async function core($: any, args: string[]): Promise<string> {
   return failure
 }
 
-// The core asks for a chat rename with a line "@@title<TAB>local_id<TAB>new title".
+// The core asks for a session rename with a line "@@title<TAB>local_id<TAB>new title".
 // It's done through the app's own rename tool, called directly: no tokens.
 async function applyRenames($: any, text: string): Promise<string> {
   const keep: string[] = []
@@ -66,10 +66,10 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'sync-session',
-      description: 'Keep this chat in sync across your devices (no tokens used)',
+      description: 'Keep this session in sync across your devices (no tokens used)',
     })
     const started = await next(e)
-    // In the background: sync this chat if it's synced, then brief Claude.
+    // In the background: sync this session if it's synced, then brief Claude.
     void (async () => {
       const raw = await core($, ['opened'])
       if (!raw.startsWith('{')) return
@@ -84,13 +84,13 @@ export const register: Register = on => {
       }
       if (opened.warning) {
         $.ui.toast(opened.warning, { timeoutMs: 20_000 })
-        await offerRestart($, 'This chat has newer messages from your other PC.')
+        await offerRestart($, 'This session has newer messages from your other PC.')
       }
     })()
     return started
   })
 
-  // After each reply: upload this chat if it's synced (and fetch anything newer).
+  // After each reply: upload this session if it's synced (and fetch anything newer).
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     void (async () => {
@@ -123,14 +123,14 @@ export const register: Register = on => {
       if (here.length > 4) options.push('Show all')
       let picked: string
       try {
-        picked = await $.ui.ask('Which synced chat should continue on this PC?', { options, header: 'Continue' })
+        picked = await $.ui.ask('Which synced session should continue on this PC?', { options, header: 'Continue' })
       } catch {
-        return done('No chat picked.')
+        return done('No session picked.')
       }
       const chosen = shown.find(w => label(w) === picked)
       if (!chosen) return done(await core($, ['continue']))
       const result = await core($, ['continue', chosen.id])
-      if (result.includes('is ready on this PC')) void offerRestart($, 'The chat is ready.')
+      if (result.includes('is ready on this PC')) void offerRestart($, 'The session is ready.')
       return done(result)
     }
 

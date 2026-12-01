@@ -3,9 +3,9 @@
 A Claude Code plugin that keeps chosen Claude Code sessions in sync across your devices. Type `/sync-session` in a session on one PC and continue it on another: its history, title and place in the desktop app's left panel follow you, in both directions, until you stop it.
 
 - **No tokens used.** Every command and every sync is answered by the plugin and a small Python script, never by the model. It works even when your usage limit is reached.
-- **Encrypted.** Chats are split into pieces, compressed and encrypted on your PC (AES-256-GCM, key from your passphrase via scrypt) before upload. The storage only ever sees scrambled files.
+- **Encrypted.** Sessions are split into pieces, compressed and encrypted on your PC (AES-256-GCM, key from your passphrase via scrypt) before upload. The storage only ever sees scrambled files.
 - **Your storage.** A private GitHub repository of your own. (Google Drive is planned.)
-- **Only what you pick.** Nothing syncs until you run `/sync-session` in a chat.
+- **Only what you pick.** Nothing syncs until you run `/sync-session` in a session.
 
 ## Install
 
@@ -25,11 +25,11 @@ Requirements: Windows, Python 3 with the `cryptography` package (`pip install cr
 /sync-session setup
 ```
 
-A small window opens (your passphrase is typed there, never in a chat):
+A small window opens (your passphrase is typed there, never in a session):
 
 1. **Device name**, e.g. `office-pc`. A short code is added so names never clash: `office-pc-7f3a`.
-2. **Private repo** for your chats (suggested: `<you>/claude-sync-session-data`). The first PC creates it; later PCs find it and join.
-3. **Passphrase**: the same on every PC. Write it down: without it, synced chats can't be read elsewhere.
+2. **Private repo** for your sessions (suggested: `<you>/claude-sync-session-data`). The first PC creates it; later PCs find it and join.
+3. **Passphrase**: the same on every PC. Write it down: without it, synced sessions can't be read elsewhere.
 4. **Also sync**: project CLAUDE.md (only when it isn't in git), memory, and optionally your global CLAUDE.md. Other PCs get these as labelled, read-only copies; nothing of yours is ever overwritten.
 5. **Background sync** (optional): checks for updates at login and every 2 minutes, with a Windows notification.
 
@@ -37,23 +37,23 @@ A small window opens (your passphrase is typed there, never in a chat):
 
 | Command | What it does |
 |---|---|
-| `/sync-session` | Start syncing this chat (its title gets ⇅ at the front) |
-| `/sync-session continue` | On another PC, in the same project folder: pick a synced chat to continue here |
-| `/sync-session sync` | Bring every synced chat up to date now |
-| `/sync-session stop` | Stop syncing this chat; each PC keeps its copy |
-| `/sync-session list` / `recent` / `info` | Synced chats / your latest chats with IDs / one chat's details |
+| `/sync-session` | Start syncing this session (its title gets ⇅ at the front) |
+| `/sync-session continue` | On another PC, in the same project folder: pick a synced session to continue here |
+| `/sync-session sync` | Bring every synced session up to date now |
+| `/sync-session stop` | Stop syncing this session; each PC keeps its copy |
+| `/sync-session list` / `recent` / `info` | Synced sessions / your latest sessions with IDs / one session's details |
 | `/sync-session status` / `settings` | This PC's name, storage and background sync / change them |
 | `/sync-session restart` | Quit and reopen Claude to show synced changes |
 | `/sync-session uninstall` | Remove the background task and this PC's settings before removing the plugin |
 
-New messages upload after every reply. The desktop app only shows chats and messages that arrived from another PC **after it is fully restarted** (quit from the tray icon and reopen), so the plugin offers to do that for you, and always asks first.
+New messages upload after every reply. The desktop app only shows sessions and messages that arrived from another PC **after it is fully restarted** (quit from the tray icon and reopen), so the plugin offers to do that for you, and always asks first.
 
-If both PCs added messages before syncing, the longer history stays the chat and the other is kept as a separate "(fork, …)" chat. Nothing is lost.
+If both PCs added messages before syncing, the longer history stays the session and the other is kept as a separate "(fork, …)" session. Nothing is lost.
 
 ## Good habits
 
-- Commit and push your code before switching PCs; `git pull` on the other one. The plugin syncs chats, not code.
-- Continue a chat on one PC at a time.
+- Commit and push your code before switching PCs; `git pull` on the other one. The plugin syncs sessions, not code.
+- Continue a session on one PC at a time.
 
 ## Tests
 

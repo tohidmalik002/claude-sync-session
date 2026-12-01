@@ -1,6 +1,6 @@
 """session-sync core: the plain-Python side of the /sync-session command.
 
-Step 2 (local only): find chats, list recent ones, show one chat's details.
+Step 2 (local only): find sessions, list recent ones, show one session's details.
 No network, no writes. Standard library only.
 """
 from __future__ import annotations
@@ -65,7 +65,7 @@ def load_chats() -> list[dict]:
 
 
 def resolve(chats: list[dict], ident: str) -> list[dict]:
-    """Match a chat by either ID, in full or by prefix (with or without 'local_')."""
+    """Match a session by either ID, in full or by prefix (with or without 'local_')."""
     ident = ident.strip().lower()
     bare = ident[6:] if ident.startswith("local_") else ident
     out = []
@@ -139,10 +139,10 @@ def cmd_recent(args, chats):
     rows.sort(key=lambda c: c["last"], reverse=True)
     rows = rows[: args.limit]
     if not rows:
-        return "No chats found."
-    lines = [f"Recent chats ({profile} account). Use the ID with /sync-session <id>:", ""]
+        return "No sessions found."
+    lines = [f"Recent sessions ({profile} account). Use the ID with /sync-session <id>:", ""]
     for c in rows:
-        mark = "  ← this chat" if here and c["local_id"] == here["local_id"] else ""
+        mark = "  ← this session" if here and c["local_id"] == here["local_id"] else ""
         lines.append(f"  {c['cli_id'][:8]}  {cut(c['title'], 42):<42}  {cut(folder_name(c['cwd']), 18):<18}  {ago(c['last'])}{mark}")
     return "\n".join(lines)
 
@@ -151,33 +151,33 @@ def cmd_info(args, chats):
     if args.id:
         found = resolve(chats, args.id)
         if not found:
-            return f"No chat matches '{args.id}'. Try /sync-session recent."
+            return f"No session matches '{args.id}'. Try /sync-session recent."
         ids = {c["cli_id"] for c in found}
         if len(ids) > 1:
-            return f"'{args.id}' matches {len(ids)} chats; type more of the ID."
+            return f"'{args.id}' matches {len(ids)} sessions; type more of the ID."
         c = max(found, key=lambda c: c["last"])
     else:
         c = current_chat(chats, args.transcript)
         if not c:
-            return "Couldn't find this chat's left-panel entry."
+            return "Couldn't find this session's left-panel entry."
     synced = c["cli_id"] in (load_config().get("chats") or {})
     return "\n".join([
-        f"Title    : {c['title']}",
-        f"Chat ID  : {c['cli_id']}",
-        f"Panel ID : {c['local_id']}",
-        f"Folder   : {c['cwd']}",
-        f"Account  : {c['profile']}",
-        f"History  : {c['transcript'] or 'not on this PC'} ({size(c['transcript'])})",
-        f"Synced   : {'yes ' + MARK if synced else 'no'}",
+        f"Title      : {c['title']}",
+        f"Session ID : {c['cli_id']}",
+        f"Panel ID   : {c['local_id']}",
+        f"Folder     : {c['cwd']}",
+        f"Account    : {c['profile']}",
+        f"History    : {c['transcript'] or 'not on this PC'} ({size(c['transcript'])})",
+        f"Synced     : {'yes ' + MARK if synced else 'no'}",
     ])
 
 
 def cmd_list(args, chats):
     synced = load_config().get("chats") or {}
     if not synced:
-        return "No chats are synced yet. Run /sync-session in a chat to start."
+        return "No sessions are synced yet. Run /sync-session in a session to start."
     by_id = {c["cli_id"]: c for c in chats}
-    lines = ["Synced chats:", ""]
+    lines = ["Synced sessions:", ""]
     for cli, meta in synced.items():
         c = by_id.get(cli)
         title = c["title"] if c else meta.get("title", "?")
@@ -190,11 +190,11 @@ def _pick(args, chats):
         found = resolve(chats, args.id)
         ids = {c["cli_id"] for c in found}
         if len(ids) != 1:
-            return None, (f"No chat matches '{args.id}'." if not ids else
-                          f"'{args.id}' matches {len(ids)} chats; type more of the ID.")
+            return None, (f"No session matches '{args.id}'." if not ids else
+                          f"'{args.id}' matches {len(ids)} sessions; type more of the ID.")
         return max(found, key=lambda c: c["last"]), None
     c = current_chat(chats, args.transcript)
-    return c, (None if c else "Couldn't find this chat's left-panel entry.")
+    return c, (None if c else "Couldn't find this session's left-panel entry.")
 
 
 def cmd_start(args, chats):
@@ -207,7 +207,7 @@ def cmd_start(args, chats):
     if err:
         return err
     if not chat["transcript"]:
-        return "This chat's history file isn't on this PC."
+        return "This session's history file isn't on this PC."
     store = open_store(cfg)
     result = sync.push_chat(store, key, cfg["device"], chat)
     extras = sync.push_extras(store, key, cfg["device"], {sync.project_name(chat["cwd"]): chat["cwd"]},
@@ -237,7 +237,7 @@ def cmd_continue(args, chats):
         return "This PC isn't set up yet. Run /sync-session setup first."
     here = current_chat(chats, args.transcript)
     if not here:
-        return "Run this inside a chat in the project folder you want to continue in."
+        return "Run this inside a session in the project folder you want to continue in."
     store = open_store(cfg)
     have = set((cfg.get("chats") or {}).keys())
     offer = sync.available_chats(store, key, cfg["device"], have)
@@ -249,8 +249,8 @@ def cmd_continue(args, chats):
                                 "writer": m.get("writer", "?"), "updated": m.get("updated", ""),
                                 "here": m.get("project") == folder} for m in offer])
         if not offer:
-            return "No synced chats from your other devices are waiting."
-        lines = ["Synced chats from your other devices:", ""]
+            return "No synced sessions from your other devices are waiting."
+        lines = ["Synced sessions from your other devices:", ""]
         for m in offer:
             where = "" if m.get("project") == folder else f"   (open the {m.get('project')} folder first)"
             lines.append(f"  {m['id'][:8]}  {cut(m.get('title', '?'), 40):<40}  {m.get('writer', '?')}{where}")
@@ -259,8 +259,8 @@ def cmd_continue(args, chats):
 
     want = [m for m in offer if m["id"].lower().startswith(args.id.lower())]
     if len(want) != 1:
-        return (f"No waiting chat matches '{args.id}'." if not want
-                else f"'{args.id}' matches {len(want)} chats; type more of the ID.")
+        return (f"No waiting session matches '{args.id}'." if not want
+                else f"'{args.id}' matches {len(want)} sessions; type more of the ID.")
     m = want[0]
     if m.get("project") != folder:
         return (f"\"{m.get('title')}\" belongs to the {m.get('project')} project. "
@@ -274,7 +274,7 @@ def cmd_continue(args, chats):
 
 
 def followed(cfg: dict, chats: list[dict]) -> list[dict]:
-    """The chats this PC follows, with what the sync needs to know about each."""
+    """The sessions this PC follows, with what the sync needs to know about each."""
     out = []
     for cid, meta in (cfg.get("chats") or {}).items():
         mine = [c for c in chats if c["cli_id"] == cid]
@@ -328,13 +328,13 @@ def cmd_sync_all(args, chats, only_current=False):
     if args.quiet:
         return "\n".join(l.strip() for l in lines)
     if not results:
-        return "No chats are synced on this PC yet."
+        return "No sessions are synced on this PC yet."
     extras = f"\nInstructions/memory: {sent} sent, {got} received." if (sent or got) else ""
-    return ("Synced chats:\n" + "\n".join(lines) if lines else "All synced chats are up to date.") + extras
+    return ("Synced sessions:\n" + "\n".join(lines) if lines else "All synced sessions are up to date.") + extras
 
 
 def cmd_opened(args, chats):
-    """Called when a chat opens: sync it, then tell Claude the rules (only for synced chats)."""
+    """Called when a session opens: sync it, then tell Claude the rules (only for synced sessions)."""
     import sync
     cfg = load_config()
     here = current_chat(chats, args.transcript)
@@ -350,7 +350,7 @@ def cmd_opened(args, chats):
             pending.pop(here["cli_id"])  # the app was restarted since: the view is fresh
             sync._write_json(sync.sync_home() / "pending.json", pending)
         else:
-            warn = (f"{MARK} This chat has newer messages from {p['from']} than this window shows. "
+            warn = (f"{MARK} This session has newer messages from {p['from']} than this window shows. "
                     f"Quit Claude from the tray and reopen before continuing, or the two copies will fork.")
     store = open_store(cfg)
     last = sync.read_manifest(store, sync.load_key()).get(here["cli_id"], {}).get("writer", "?")
@@ -399,7 +399,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 
 
 def cmd_setup(args, chats):
-    """Open the setup window as its own process; the chat only gets this note."""
+    """Open the setup window as its own process; the session only gets this note."""
     import subprocess
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     exe = str(pythonw if pythonw.exists() else sys.executable)
@@ -410,7 +410,7 @@ def cmd_setup(args, chats):
     except OSError:
         subprocess.Popen(argv, creationflags=flags, close_fds=True)
     return ("The session-sync setup window is open (it may be behind this window).\n"
-            "Type your passphrase there, never in a chat.")
+            "Type your passphrase there, never in a session.")
 
 
 def cmd_background(args, chats):
@@ -440,8 +440,8 @@ def cmd_status(args, chats):
     return "\n".join([
         f"This device : {cfg['device']}",
         f"Storage     : {(cfg.get('backend') or {}).get('remote', '?')}",
-        f"Synced chats: {len(cfg.get('chats') or {})}",
-        f"Also syncing: {', '.join(on) or 'chats only'}",
+        f"Synced sessions: {len(cfg.get('chats') or {})}",
+        f"Also syncing: {', '.join(on) or 'sessions only'}",
         desktop.task_status(),
         *(f"Last run    : {l}" for l in last),
     ])
@@ -459,7 +459,7 @@ def cmd_uninstall(args, chats):
     desktop.remove_task()
     shutil.rmtree(sync.sync_home(), ignore_errors=True)
     return ("Removed the background task and this PC's session-sync settings and key.\n"
-            "Your chats stay where they are. You can now remove the plugin.")
+            "Your sessions stay where they are. You can now remove the plugin.")
 
 
 def cmd_dev_setup(args, chats):
@@ -480,16 +480,16 @@ def cmd_dev_setup(args, chats):
     return f"{'Joined' if joined else 'Created'} storage as {args.device}."
 
 
-HELP = """/sync-session: keep chosen chats in sync across your devices (no tokens used).
+HELP = """/sync-session: keep chosen sessions in sync across your devices (no tokens used).
 
-  /sync-session              start syncing this chat (or update it)
-  /sync-session <id>         start syncing a chat by ID
-  /sync-session recent       your latest chats with their IDs
-  /sync-session info [id]    details of this chat (or one by ID)
-  /sync-session list         chats that are synced
-  /sync-session continue     pick a synced chat from another PC to continue here
-  /sync-session sync         bring every synced chat up to date now
-  /sync-session stop [id]    stop syncing this chat (this PC keeps its copy)
+  /sync-session              start syncing this session (or update it)
+  /sync-session <id>         start syncing a session by ID
+  /sync-session recent       your latest sessions with their IDs
+  /sync-session info [id]    details of this session (or one by ID)
+  /sync-session list         sessions that are synced
+  /sync-session continue     pick a synced session from another PC to continue here
+  /sync-session sync         bring every synced session up to date now
+  /sync-session stop [id]    stop syncing this session (this PC keeps its copy)
   /sync-session setup        open the setup window (settings: same window)
   /sync-session status       this PC's name, storage, background sync
   /sync-session restart      quit and reopen Claude to show synced changes

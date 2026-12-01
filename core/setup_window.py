@@ -1,6 +1,6 @@
 """The session-sync setup window. Opened by /sync-session setup (and settings).
 
-The passphrase is typed here, never in a chat, so it is never saved in a
+The passphrase is typed here, never in a session, so it is never saved in a
 transcript. Nothing is created until Finish is pressed.
 """
 from __future__ import annotations
@@ -92,7 +92,7 @@ class SetupWindow:
             self.pw2 = ttk.Entry(f, width=30, show="•")
             self.pw2.grid(row=row, column=1, sticky="w")
             ttk.Label(f, text="Same passphrase on every device. Only needed twice on the first one.\n"
-                              "Write it down: without it, synced chats can't be read elsewhere.",
+                              "Write it down: without it, synced sessions can't be read elsewhere.",
                       foreground="gray").grid(row=row + 1, column=1, sticky="w")
             row += 2
 
@@ -192,7 +192,7 @@ class SetupWindow:
         if self.configured:
             return f"✓ Settings saved. {bg}"
         return (f"✓ {how}. This device is {cfg['device']}.\n{bg}\n"
-                f"Run /sync-session in a chat to sync it, or /sync-session continue to pick one from another PC.")
+                f"Run /sync-session in a session to sync it, or /sync-session continue to pick one from another PC.")
 
     def run(self):
         self.root.mainloop()

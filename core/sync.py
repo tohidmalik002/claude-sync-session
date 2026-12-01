@@ -1,12 +1,12 @@
-"""Uploading chats to the storage, and the storage's shared files.
+"""Uploading sessions to the storage, and the storage's shared files.
 
 Storage layout (same for every backend):
   storage.json            format, passphrase salt (not secret)
   keycheck.enc            proves a passphrase is the right one
   devices.json            device name -> last seen
-  chats.enc               encrypted list of synced chats
-  chats/<id>/meta.json    keyed fingerprints + sizes of each piece, last writer
-  chats/<id>/<piece>.enc  transcript/000.enc …, side.enc, sidebar.enc, checkpoints.enc
+  sessions.enc               encrypted list of synced sessions
+  sessions/<id>/meta.json    keyed fingerprints + sizes of each piece, last writer
+  sessions/<id>/<piece>.enc  transcript/000.enc …, side.enc, sidebar.enc, checkpoints.enc
 """
 from __future__ import annotations
 
@@ -172,7 +172,7 @@ def project_name(cwd: str) -> str:
 
 
 def push_chat(store, key: bytes, device: str, chat: dict) -> dict:
-    """Upload what changed in one chat. Returns a short summary."""
+    """Upload what changed in one session. Returns a short summary."""
     cid = chat["cli_id"]
     transcript: Path = chat["transcript"]
     side = transcript.with_suffix("")  # <project>/<id>/ folder
@@ -229,7 +229,7 @@ def transcript_bytes_complete(transcript: Path) -> bytes:
 
 
 def _remember(cid: str, pieces_meta: dict, length: int) -> None:
-    """What this PC last sent or received for a chat (to spot changes later)."""
+    """What this PC last sent or received for a session (to spot changes later)."""
     state = load_state()
     state[cid] = {"pieces": {n: m["fp"] for n, m in pieces_meta.items()}, "length": length, "at": now()}
     save_state(state)
@@ -241,7 +241,7 @@ MARK = "⇅"
 
 
 def available_chats(store, key: bytes, device: str, have: set[str]) -> list[dict]:
-    """Synced chats this PC doesn't have yet, newest first."""
+    """Synced sessions this PC doesn't have yet, newest first."""
     out = []
     for cid, m in read_manifest(store, key).items():
         if cid in have or m.get("stopped"):
@@ -270,7 +270,7 @@ def _sidebar_for_here(raw: bytes, cwd: str) -> dict:
     d.pop("bridgeSessionIds", None)          # the other PC's Remote Control link
     d["remoteMcpServersConfig"] = []        # the other account's connectors
     d["isArchived"] = False
-    title = d.get("title") or "Synced chat"
+    title = d.get("title") or "Synced session"
     d["title"] = title if title.startswith(MARK) else f"{MARK} {title.lstrip(chr(0x21c4)).strip()}"
     d["titleSource"] = "user"
     return d
@@ -278,11 +278,11 @@ def _sidebar_for_here(raw: bytes, cwd: str) -> dict:
 
 def pull_chat(store, key: bytes, device: str, cid: str, cwd: str, account_dir: Path,
               update_only: bool = False) -> dict:
-    """Bring a synced chat into this PC: history, side folder, undo history, left panel."""
+    """Bring a synced session into this PC: history, side folder, undo history, left panel."""
     base = f"chats/{cid}"
     meta = json.loads(store.read(f"{base}/meta.json") or b"{}").get("pieces", {})
     if not meta:
-        raise SetupError("that chat isn't in the storage")
+        raise SetupError("that session isn't in the storage")
 
     def piece(name: str) -> bytes:
         data = bundle.decrypt(key, store.read(f"{base}/{name}.enc") or b"", f"{cid}/{name}")
@@ -298,7 +298,7 @@ def pull_chat(store, key: bytes, device: str, cid: str, cwd: str, account_dir: P
     project_dir = claude_dir() / "projects" / encode_folder(cwd)
     target = project_dir / f"{cid}.jsonl"
     if not update_only and target.exists() and len(transcript_bytes_complete(target)) > len(history):
-        raise SetupError("this PC has a longer copy of that chat; not overwriting it")
+        raise SetupError("this PC has a longer copy of that session; not overwriting it")
     project_dir.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".jsonl.sync-tmp")
     tmp.write_bytes(history)
@@ -368,7 +368,7 @@ def _remote_history(store, key: bytes, cid: str, cwd: str) -> bytes:
 
 
 def save_fork(history: bytes, cid: str, cwd: str, account_dir: Path | None, title: str, source: str) -> str:
-    """Keep a copy of one side of a clash as its own chat on this PC (not synced)."""
+    """Keep a copy of one side of a clash as its own session on this PC (not synced)."""
     import uuid
     new_cid = str(uuid.uuid4())
     project_dir = claude_dir() / "projects" / encode_folder(cwd)
@@ -397,7 +397,7 @@ def add_pending(cid: str, title: str, source: str) -> None:
 
 
 def sync_chat(store, key: bytes, device: str, chat: dict, account_dir: Path | None) -> str:
-    """Bring one followed chat in step. Returns what happened:
+    """Bring one followed session in step. Returns what happened:
     same | sent | received | fork-kept-theirs | fork-kept-mine | missing."""
     cid, cwd = chat["cli_id"], chat["folder"]
     target = claude_dir() / "projects" / encode_folder(cwd) / f"{cid}.jsonl"
@@ -545,12 +545,12 @@ def pull_extras(store, key: bytes, device: str, projects: dict[str, str], option
     return got
 
 
-RULES = """This chat is synced across devices with session-sync (this PC: {device}).
-- It may have been continued on another PC. Before using a file or folder the chat mentions, check it exists here; check git status before trusting earlier code.
+RULES = """This session is synced across devices with session-sync (this PC: {device}).
+- It may have been continued on another PC. Before using a file or folder the session mentions, check it exists here; check git status before trusting earlier code.
 - Servers, terminals and background jobs from the other PC are not running here.
 - Don't write PC-specific absolute paths or secrets into memory; tag a note `device: {device}` in its header if it only applies to this PC.
-- Other devices' instructions and memory are copied, read-only, under {sync_dir}. This PC's own CLAUDE.md and memory come first; read the other devices' files only when the chat refers to something you don't know. Never edit them; save new memories only to this PC's memory.
-- Say at the start of your next reply which PC the chat last came from ({last})."""
+- Other devices' instructions and memory are copied, read-only, under {sync_dir}. This PC's own CLAUDE.md and memory come first; read the other devices' files only when the session refers to something you don't know. Never edit them; save new memories only to this PC's memory.
+- Say at the start of your next reply which PC the session last came from ({last})."""
 
 
 def rules_text(device: str, project: str, last_writer: str) -> str:

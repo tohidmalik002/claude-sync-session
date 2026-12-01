@@ -1,11 +1,11 @@
-"""Packing a chat for upload: split, compress, encrypt. And the reverse.
+"""Packing a session for upload: split, compress, encrypt. And the reverse.
 
 Rules this module keeps:
 - Encryption is AES-256-GCM with a key derived from the passphrase by scrypt.
-  Each blob is bound to its place (chat id + piece name) as associated data,
-  so a blob can't be swapped into another chat or slot unnoticed.
+  Each blob is bound to its place (session id + piece name) as associated data,
+  so a blob can't be swapped into another session or slot unnoticed.
 - The transcript is split at line ends into ~5 MB pieces. Pieces depend only
-  on the bytes before them, so as a chat grows only the last piece changes.
+  on the bytes before them, so as a session grows only the last piece changes.
 - A trailing line without its newline (the app mid-write) is left for the
   next round, never uploaded half-written.
 - Fingerprints are keyed (HMAC), so the storage can't confirm guesses about
@@ -139,7 +139,7 @@ def unpack_dir(blob: bytes, dest: Path) -> list[Path]:
 
 def pack_chat(transcript: Path, side_dir: Path | None, checkpoints_dir: Path | None,
               sidebar_entry: Path | None) -> dict[str, bytes]:
-    """Plain pieces of one chat, named as they're stored: transcript/000, side, ..."""
+    """Plain pieces of one session, named as they're stored: transcript/000, side, ..."""
     pieces = {f"transcript/{i:03d}": p for i, p in enumerate(split_transcript(transcript.read_bytes()))}
     pieces["side"] = pack_dir(side_dir)
     pieces["checkpoints"] = pack_dir(checkpoints_dir)
