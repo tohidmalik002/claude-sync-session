@@ -1,4 +1,4 @@
-"""One PC running two syncs at the same moment (the after-reply hook and the background task),
+"""One PC running two syncs at the same moment (the after-reply hook and /sync-session sync),
 against a local bare repo. Neither may fail, and neither may report this PC's own upload as news."""
 import json
 import os
@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 CORE = Path(__file__).resolve().parents[1] / "core"
 sys.path.insert(0, str(CORE))
@@ -76,7 +77,7 @@ class OnePC(unittest.TestCase):
         for i in range(4):
             with open(self.transcript, "a", encoding="utf-8") as f:
                 f.write(turn(f"question {i}") + turn(f"answer {i}", "assistant"))
-            runs = [subprocess.Popen(self.argv("background"), env=self.env, stdout=subprocess.PIPE,
+            runs = [subprocess.Popen(self.argv("sync"), env=self.env, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True, encoding="utf-8"),
                     subprocess.Popen(self.argv("sync-this", "--quiet", "--transcript", str(self.transcript)),
                                      env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -125,9 +126,27 @@ class OnePC(unittest.TestCase):
         with sync.sync_lock():
             with self.assertRaises(sync.Busy):
                 sync.sync_lock().__enter__()
-            self.assertIn("skipped: another sync was running", self.cli("background"))
             self.assertEqual(self.cli("sync-this", "--quiet", "--transcript", str(self.transcript)), "")
-        self.assertIn(f"{CID[:8]}=same", self.cli("background"))  # free again once released
+        self.assertIn("up to date", self.cli("sync"))  # free again once released
+
+    def test_old_background_task_is_removed(self):
+        """A PC that had the background sync (before 0.1.6) loses its task, launcher and settings."""
+        home = Path(self.env["SESSION_SYNC_HOME"])
+        (home / "run.py").write_text("old launcher")
+        cfg = sync.load_config()
+        cfg["plugin_root"] = "C:/old/plugin"
+        cfg["options"]["background"] = True
+        sync.save_config(cfg)
+        import desktop
+        with mock.patch.object(desktop, "remove_task") as remove:
+            claude_sync.remove_old_background()
+            claude_sync.remove_old_background()  # nothing left the second time
+        self.assertEqual(remove.call_count, 1)
+        self.assertFalse((home / "run.py").exists())
+        cfg = sync.load_config()
+        self.assertNotIn("plugin_root", cfg)
+        self.assertNotIn("background", cfg["options"])
+        self.assertEqual(cfg["device"], DEVICE)  # everything else kept
 
     def test_own_upload_missed_by_state_is_not_news(self):
         """state.json misses this PC's last upload (as when two runs raced): not 'received', not a fork."""

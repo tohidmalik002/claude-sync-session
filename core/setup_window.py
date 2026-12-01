@@ -106,11 +106,6 @@ class SetupWindow:
             row=row + 1, column=1, sticky="w")
         ttk.Checkbutton(f, text="Memory", variable=self.v_memory).grid(row=row + 2, column=1, sticky="w")
         row += 3
-        label("Background", row)
-        self.v_bg = tk.BooleanVar(value=opts.get("background", True))
-        ttk.Checkbutton(f, text="Sync at login + every 2 minutes", variable=self.v_bg).grid(
-            row=row, column=1, sticky="w")
-        row += 1
 
         self.status = ttk.Label(f, text="", wraplength=380)
         self.status.grid(row=row, column=0, columnspan=2, sticky="w", pady=(12, 4))
@@ -158,7 +153,7 @@ class SetupWindow:
 
     def save(self) -> str:
         options = {"global_claude_md": self.v_global.get(), "project_claude_md": self.v_project.get(),
-                   "memory": self.v_memory.get(), "background": self.v_bg.get()}
+                   "memory": self.v_memory.get()}
         cfg = self.cfg = sync.load_config()  # the latest, so sessions synced meanwhile aren't lost
         if not self.configured:
             base = clean_name(self.name.get() if self.name else "")
@@ -187,13 +182,13 @@ class SetupWindow:
             sync.save_key(key)
             cfg.update(device=device, backend={"kind": "github", "remote": remote}, setup_at=sync.now())
         cfg["options"] = options
-        cfg["plugin_root"] = self.plugin_root
+        if cfg.pop("plugin_root", None) or (sync.sync_home() / "run.py").exists():
+            desktop.remove_task()  # an older version's background task (removed in 0.1.6)
+            (sync.sync_home() / "run.py").unlink(missing_ok=True)
         sync.save_config(cfg)
-        bg = desktop.install_task(sync.sync_home()) if options["background"] else (desktop.remove_task() or
-                                                                                   "Background sync off.")
         if self.configured:
-            return f"✓ Settings saved. {bg}"
-        return (f"✓ {how}. This device is {cfg['device']}.\n{bg}\n"
+            return "✓ Settings saved."
+        return (f"✓ {how}. This device is {cfg['device']}.\n"
                 f"Run /sync-session in a session to sync it, or /sync-session continue to pick one from another PC.")
 
     def run(self):

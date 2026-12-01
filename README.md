@@ -31,7 +31,6 @@ A small window opens (your passphrase is typed there, never in a session):
 2. **Private repo** for your sessions (suggested: `<you>/claude-sync-session-data`). The first PC creates it; later PCs find it and join.
 3. **Passphrase**: the same on every PC. Write it down: without it, synced sessions can't be read elsewhere.
 4. **Also sync**: project CLAUDE.md (only when it isn't in git), memory, and optionally your global CLAUDE.md. Other PCs get these as labelled, read-only copies; nothing of yours is ever overwritten.
-5. **Background sync** (optional): checks for updates at login and every 2 minutes, with a Windows notification.
 
 ## Use
 
@@ -42,12 +41,14 @@ A small window opens (your passphrase is typed there, never in a session):
 | `/sync-session sync` | Bring every synced session up to date now |
 | `/sync-session stop` | Stop syncing this session; each PC keeps its copy |
 | `/sync-session list` / `recent` / `info` | Synced sessions / your latest sessions with IDs / one session's details |
-| `/sync-session status` / `settings` | This PC's name, storage and background sync / change them |
+| `/sync-session status` / `settings` | This PC's name, storage and plugin version / change them |
 | `/sync-session restart` | Quit and reopen Claude to show synced changes |
 | `/sync-session update` | Update this plugin to its latest version (then offers the restart that loads it) |
-| `/sync-session uninstall` | Remove the background task and this PC's settings before removing the plugin |
+| `/sync-session uninstall` | Remove this PC's settings before removing the plugin |
 
-New messages upload after every reply. The desktop app only shows sessions and messages that arrived from another PC **after it is fully restarted** (quit from the tray icon and reopen), so the plugin offers to do that for you, and always asks first.
+Syncing happens inside Claude, with nothing running in the background: a session syncs after every reply and when it opens, and `/sync-session sync` brings every synced session up to date. So a PC picks up the other PC's new messages the next time one of those happens. (Versions before 0.1.6 had an optional background sync every 2 minutes; updating removes its scheduled task.)
+
+The desktop app only shows sessions and messages that arrived from another PC **after it is fully restarted** (quit from the tray icon and reopen), so the plugin offers to do that for you, and always asks first.
 
 If both PCs added messages before syncing, the longer history stays the session and the other is kept as a separate "(fork, …)" session. Nothing is lost.
 

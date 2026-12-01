@@ -390,6 +390,7 @@ def cmd_opened(args, chats):
     try:
         # Runs in the background of a new window, so it can wait for another run to finish.
         with sync.sync_lock(wait=30):
+            remove_old_background()
             _sync(args, chats, only_current=True)
             warn = _pending_warning(cfg, here["cli_id"])
             store = open_store(cfg)
@@ -519,37 +520,24 @@ def cmd_setup(args, chats):
 
 
 def cmd_background(args, chats):
-    import desktop
-    stamp = __import__("time").strftime("%Y-%m-%d %H:%M:%S")
-    results, sent, got = _sync(args, chats, only_current=False)
-    notable = [(f, r) for f, r in results if r not in ("same", "sent")]
-    for f, r in notable:
-        if r == "received" or r.startswith("fork"):
-            desktop.toast(f"{MARK} {cut(plain_title(f['title']), 60)}",
-                          f"{SAYS.get(r, r).capitalize()}. Quit Claude from the tray and reopen to see it.")
-    summary = ", ".join(f"{f['cli_id'][:8]}={r}" for f, r in results) or "nothing synced"
-    return f"[{stamp}] {summary}; extras sent {sent}, received {got}"
+    """Versions before 0.1.6 ran this every 2 minutes from a scheduled task. The task is gone
+    now: if an old one still calls in, `locked` has just removed it."""
+    return f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] background sync was removed in 0.1.6; its task is off this PC"
 
 
 def cmd_status(args, chats):
-    import desktop
-    import sync
     cfg = load_config()
     if not cfg.get("device"):
         return "This PC isn't set up yet. Run /sync-session setup."
     opts = cfg.get("options") or {}
     on = [n for n, k in (("global CLAUDE.md", "global_claude_md"), ("project CLAUDE.md", "project_claude_md"),
                          ("memory", "memory")) if opts.get(k)]
-    log = sync.sync_home() / "logs" / "sync.log"
-    last = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] if log.exists() else []
     return "\n".join([
         f"This device : {cfg['device']}",
         f"Plugin      : session-sync {plugin_version()} (/sync-session update to update)",
         f"Storage     : {(cfg.get('backend') or {}).get('remote', '?')}",
         f"Synced sessions: {len(cfg.get('chats') or {})}",
         f"Also syncing: {', '.join(on) or 'sessions only'}",
-        desktop.task_status(),
-        *(f"Last run    : {l}" for l in last),
     ])
 
 
@@ -587,9 +575,8 @@ def plugin_version() -> str:
 
 
 def cmd_update(args, chats):
-    """Update this plugin from its marketplace, then point the background task at the new copy."""
+    """Update this plugin from its marketplace."""
     import subprocess
-    import sync
     cache = (HOME / ".claude" / "plugins" / "cache").resolve()
     if cache not in PLUGIN_ROOT.parents:
         return f"session-sync is running from a development copy ({PLUGIN_ROOT}). Update it with git pull."
@@ -611,11 +598,6 @@ def cmd_update(args, chats):
     after = now.get("version", "?")
     if after == before:
         return f"session-sync is already up to date (version {after})."
-    new_root = now.get("installPath")
-    cfg = sync.load_config()
-    if new_root and Path(new_root, "core", "claude_sync.py").exists() and cfg.get("device"):
-        cfg["plugin_root"] = new_root  # the background task uses the new copy straight away
-        sync.save_config(cfg)
     return (f"session-sync updated from {before} to {after}. "
             "Restart Claude (quit from the tray icon and reopen) to finish.")
 
@@ -624,9 +606,9 @@ def cmd_uninstall(args, chats):
     import shutil
     import desktop
     import sync
-    desktop.remove_task()
+    desktop.remove_task()  # an old version's background task, if any
     shutil.rmtree(sync.sync_home(), ignore_errors=True)
-    return ("Removed the background task and this PC's session-sync settings and key.\n"
+    return ("Removed this PC's session-sync settings and key.\n"
             "Your sessions stay where they are. You can now remove the plugin.")
 
 
@@ -659,41 +641,44 @@ HELP = """/sync-session: keep chosen sessions in sync across your devices (no to
   /sync-session sync         bring every synced session up to date now
   /sync-session stop [id]    stop syncing this session (this PC keeps its copy)
   /sync-session setup        open the setup window (settings: same window)
-  /sync-session status       this PC's name, storage, background sync
+  /sync-session status       this PC's name, storage and plugin version
   /sync-session restart      quit and reopen Claude to show synced changes
   /sync-session update       update this plugin to its latest version
-  /sync-session uninstall    remove the background task and this PC's settings"""
+  /sync-session uninstall    remove this PC's session-sync settings"""
 
 
 # Commands that touch the storage clone, state.json or config.json run one at a time on a PC.
-# ("opened" takes the lock itself, so it can still brief Claude when busy.)
+# ("opened" takes the lock itself, so it can still brief Claude when busy. "background" is only
+# called by an older version's scheduled task, which the lock's cleanup then removes.)
 LOCKED = {"start", "continue", "stop", "sync", "sync-this", "background", "dev-setup", "update"}
 
 
-def follow_plugin_updates() -> None:
-    """The background task runs the plugin folder saved at setup. After a plugin update the
-    old folder can linger, so point it at the installed copy that is running now."""
+def remove_old_background() -> None:
+    """Background sync was removed in 0.1.6. Take an older version's scheduled task, its
+    launcher and its settings off this PC (once: afterwards there's nothing left to find)."""
+    import desktop
     import sync
-    cache = (HOME / ".claude" / "plugins" / "cache").resolve()
-    if cache not in PLUGIN_ROOT.parents:  # a development copy: leave the setting alone
-        return
+    home = sync.sync_home()
     cfg = sync.load_config()
-    if cfg.get("device") and cfg.get("plugin_root") != str(PLUGIN_ROOT):
-        cfg["plugin_root"] = str(PLUGIN_ROOT)
-        sync.save_config(cfg)
+    launcher = home / "run.py"
+    if not (launcher.exists() or "plugin_root" in cfg or "background" in (cfg.get("options") or {})):
+        return
+    desktop.remove_task()
+    launcher.unlink(missing_ok=True)
+    cfg.pop("plugin_root", None)
+    (cfg.get("options") or {}).pop("background", None)
+    sync.save_config(cfg)
 
 
 def locked(cmd: str, handler, args, chats) -> str:
     import sync
-    automatic = cmd == "background" or (cmd == "sync-this" and args.quiet)
+    automatic = cmd == "sync-this" and args.quiet
     try:
         # Automatic runs skip when busy: the run holding the lock covers them.
         with sync.sync_lock(wait=0 if automatic else 30):
-            follow_plugin_updates()
+            remove_old_background()
             return handler(args, chats)
     except sync.Busy:
-        if cmd == "background":
-            return f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] skipped: another sync was running"
         if automatic:
             return ""
         return "Another sync is running on this PC right now. Try again in a minute."
