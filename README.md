@@ -44,6 +44,7 @@ A small window opens (your passphrase is typed there, never in a session):
 | `/sync-session list` / `recent` / `info` | Synced sessions / your latest sessions with IDs / one session's details |
 | `/sync-session status` / `settings` | This PC's name, storage and background sync / change them |
 | `/sync-session restart` | Quit and reopen Claude to show synced changes |
+| `/sync-session update` | Update this plugin to its latest version (then offers the restart that loads it) |
 | `/sync-session uninstall` | Remove the background task and this PC's settings before removing the plugin |
 
 New messages upload after every reply. The desktop app only shows sessions and messages that arrived from another PC **after it is fully restarted** (quit from the tray icon and reopen), so the plugin offers to do that for you, and always asks first.
@@ -60,6 +61,8 @@ If both PCs added messages before syncing, the longer history stays the session 
 ```
 python -m unittest discover -s tests
 ```
+
+To release a change, raise `version` in `.claude-plugin/plugin.json`: Claude Code only updates installed copies when the version changes.
 
 ## License
 

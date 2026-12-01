@@ -526,6 +526,7 @@ def cmd_status(args, chats):
     last = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] if log.exists() else []
     return "\n".join([
         f"This device : {cfg['device']}",
+        f"Plugin      : session-sync {plugin_version()} (/sync-session update to update)",
         f"Storage     : {(cfg.get('backend') or {}).get('remote', '?')}",
         f"Synced sessions: {len(cfg.get('chats') or {})}",
         f"Also syncing: {', '.join(on) or 'sessions only'}",
@@ -537,6 +538,68 @@ def cmd_status(args, chats):
 def cmd_restart(args, chats):
     import desktop
     return desktop.restart_claude()
+
+
+def claude_cli() -> list[str] | None:
+    """The Claude Code command line: on PATH, or the copy the desktop app ships (newest first)."""
+    import shutil
+    found = shutil.which("claude")
+    if found:
+        return [found]
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        exes = sorted(Path(local).glob("Claude-Data/*/claude-code/*/*/claude.exe"),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+        if exes:
+            return [str(exes[0])]
+    return None
+
+
+def installed_plugin(plugin_id: str) -> dict:
+    """What Claude Code has installed for `plugin@marketplace`: {installPath, version, …}."""
+    import sync
+    data = sync._read_json(HOME / ".claude" / "plugins" / "installed_plugins.json", {})
+    rows = (data.get("plugins", data) or {}).get(plugin_id) or [{}]
+    return rows[0] if isinstance(rows, list) else rows
+
+
+def plugin_version() -> str:
+    import sync
+    return sync._read_json(PLUGIN_ROOT / ".claude-plugin" / "plugin.json", {}).get("version", "?")
+
+
+def cmd_update(args, chats):
+    """Update this plugin from its marketplace, then point the background task at the new copy."""
+    import subprocess
+    import sync
+    cache = (HOME / ".claude" / "plugins" / "cache").resolve()
+    if cache not in PLUGIN_ROOT.parents:
+        return f"session-sync is running from a development copy ({PLUGIN_ROOT}). Update it with git pull."
+    plugin, marketplace = PLUGIN_ROOT.parent.name, PLUGIN_ROOT.parent.parent.name
+    plugin_id = f"{plugin}@{marketplace}"
+    cli = claude_cli()
+    if not cli:
+        return ("Couldn't find the Claude Code command line. In a terminal, run:\n"
+                f"  claude plugin marketplace update {marketplace}\n  claude plugin update {plugin_id}")
+    before = installed_plugin(plugin_id).get("version", "?")
+    said = []
+    for step in (["plugin", "marketplace", "update", marketplace], ["plugin", "update", plugin_id]):
+        r = subprocess.run(cli + step, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=300, creationflags=0x08000000 if os.name == "nt" else 0)
+        said.append((r.stdout + r.stderr).strip())
+        if r.returncode != 0:
+            return f"Updating session-sync failed at `claude {' '.join(step)}`:\n{said[-1][-800:]}"
+    now = installed_plugin(plugin_id)
+    after = now.get("version", "?")
+    if after == before:
+        return f"session-sync is already up to date (version {after})."
+    new_root = now.get("installPath")
+    cfg = sync.load_config()
+    if new_root and Path(new_root, "core", "claude_sync.py").exists() and cfg.get("device"):
+        cfg["plugin_root"] = new_root  # the background task uses the new copy straight away
+        sync.save_config(cfg)
+    return (f"session-sync updated from {before} to {after}. "
+            "Restart Claude (quit from the tray icon and reopen) to finish.")
 
 
 def cmd_uninstall(args, chats):
@@ -580,12 +643,13 @@ HELP = """/sync-session: keep chosen sessions in sync across your devices (no to
   /sync-session setup        open the setup window (settings: same window)
   /sync-session status       this PC's name, storage, background sync
   /sync-session restart      quit and reopen Claude to show synced changes
+  /sync-session update       update this plugin to its latest version
   /sync-session uninstall    remove the background task and this PC's settings"""
 
 
 # Commands that touch the storage clone, state.json or config.json run one at a time on a PC.
 # ("opened" takes the lock itself, so it can still brief Claude when busy.)
-LOCKED = {"start", "continue", "stop", "sync", "sync-this", "background", "dev-setup"}
+LOCKED = {"start", "continue", "stop", "sync", "sync-this", "background", "dev-setup", "update"}
 
 
 def follow_plugin_updates() -> None:
@@ -635,6 +699,7 @@ def main(argv: list[str]) -> int:
                 "sync-this": lambda a, c: cmd_sync_all(a, c, only_current=True),
                 "opened": cmd_opened, "setup": cmd_setup, "settings": cmd_setup, "status": cmd_status,
                 "background": cmd_background, "restart": cmd_restart, "uninstall": cmd_uninstall,
+                "update": cmd_update,
                 "dev-setup": cmd_dev_setup}
     cmd = args.command.lower()
     if cmd not in handlers and cmd not in ("help", "-h", "--help") and resolve(chats, cmd):

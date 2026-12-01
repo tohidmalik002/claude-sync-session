@@ -49,10 +49,10 @@ async function applyRenames($: any, text: string): Promise<string> {
   return keep.join('\n')
 }
 
-// When newer messages arrived, offer the restart that shows them. Always asks.
-async function offerRestart($: any, why: string): Promise<void> {
+// Offer the restart that shows new messages or loads an update. Always asks.
+async function offerRestart($: any, why: string, then = 'Restart Claude now to see them?'): Promise<void> {
   try {
-    const pick = await $.ui.ask(`${why} Restart Claude now to see them?`, {
+    const pick = await $.ui.ask(`${why} ${then}`, {
       options: ['Restart now', 'Later'],
       header: 'Restart',
     })
@@ -136,6 +136,9 @@ export const register: Register = on => {
       return done(result)
     }
 
-    return done(await applyRenames($, await core($, args)))
+    const out = await applyRenames($, await core($, args))
+    if (args[0]?.toLowerCase() === 'update' && out.includes('session-sync updated from'))
+      void offerRestart($, 'session-sync was updated.', 'Restart Claude now to load the new version?')
+    return done(out)
   })
 }
