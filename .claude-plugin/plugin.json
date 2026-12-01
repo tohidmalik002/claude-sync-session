@@ -1,6 +1,6 @@
 {
   "name": "session-sync",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Type /sync-session to keep chosen Claude Code sessions in sync across your devices. Answered locally, so it uses no tokens.",
   "author": { "name": "Touhid Mullick" },
   "license": "MIT",
