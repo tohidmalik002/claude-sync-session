@@ -588,12 +588,26 @@ HELP = """/sync-session: keep chosen sessions in sync across your devices (no to
 LOCKED = {"start", "continue", "stop", "sync", "sync-this", "background", "dev-setup"}
 
 
+def follow_plugin_updates() -> None:
+    """The background task runs the plugin folder saved at setup. After a plugin update the
+    old folder can linger, so point it at the installed copy that is running now."""
+    import sync
+    cache = (HOME / ".claude" / "plugins" / "cache").resolve()
+    if cache not in PLUGIN_ROOT.parents:  # a development copy: leave the setting alone
+        return
+    cfg = sync.load_config()
+    if cfg.get("device") and cfg.get("plugin_root") != str(PLUGIN_ROOT):
+        cfg["plugin_root"] = str(PLUGIN_ROOT)
+        sync.save_config(cfg)
+
+
 def locked(cmd: str, handler, args, chats) -> str:
     import sync
     automatic = cmd == "background" or (cmd == "sync-this" and args.quiet)
     try:
         # Automatic runs skip when busy: the run holding the lock covers them.
         with sync.sync_lock(wait=0 if automatic else 30):
+            follow_plugin_updates()
             return handler(args, chats)
     except sync.Busy:
         if cmd == "background":
