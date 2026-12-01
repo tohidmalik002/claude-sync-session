@@ -17,7 +17,7 @@ At the prompt of a Claude Code session:
 
 In the Claude desktop app: open **Plugins**, click **Add → Add marketplace**, enter `tohidmalik002/claude-sync-session`, then add **session-sync**.
 
-Requirements: Windows, Python 3 with the `cryptography` package (`pip install cryptography`), git, and the GitHub CLI signed in (`gh auth login`).
+Requirements: a recent Claude Code (tested on 2.1.330; 2.1.207 is too old to load the plugin, so run `claude update` or update the desktop app), Windows, Python 3 with the `cryptography` package (`pip install cryptography`), git, and the GitHub CLI signed in (`gh auth login`).
 
 ## Set up (once per PC)
 
