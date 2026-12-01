@@ -1,0 +1,536 @@
+"""session-sync core: the plain-Python side of the /sync-session command.
+
+Step 2 (local only): find chats, list recent ones, show one chat's details.
+No network, no writes. Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+CLAUDE_DIR = HOME / ".claude"
+PROJECTS_DIR = CLAUDE_DIR / "projects"
+SYNC_HOME = HOME / ".claude-sync"
+MARK = "⇅"  # ⇅
+
+
+# ---------------------------------------------------------------- discovery
+
+def encode_folder(path: str) -> str:
+    """Claude Code's project-folder name: every non-alphanumeric char -> '-'."""
+    return "".join(c if c.isalnum() else "-" for c in path)
+
+
+def account_roots() -> list[tuple[str, Path]]:
+    """Every left-panel store on this PC: (profile name, claude-code-sessions dir)."""
+    roots: list[tuple[str, Path]] = []
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        for d in sorted(Path(local).glob("Claude-Data/claude_*/claude-code-sessions")):
+            roots.append(("main", d))
+    for d in sorted((HOME / "claude-accounts").glob("*/claude-code-sessions")):
+        roots.append((d.parent.name, d))
+    return roots
+
+
+def load_chats() -> list[dict]:
+    """Every live (not deleted) left-panel entry across all profiles."""
+    chats = []
+    for profile, root in account_roots():
+        for f in root.glob("*/*/local_*.json"):
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            cli = d.get("cliSessionId") or ""
+            cwd = d.get("cwd") or ""
+            transcript = PROJECTS_DIR / encode_folder(cwd) / f"{cli}.jsonl" if cli and cwd else None
+            chats.append({
+                "profile": profile,
+                "entry": f,
+                "local_id": d.get("sessionId") or f.stem,
+                "cli_id": cli,
+                "title": d.get("title") or "(untitled)",
+                "cwd": cwd,
+                "archived": bool(d.get("isArchived")),
+                "last": int(d.get("lastActivityAt") or 0),
+                "transcript": transcript if transcript and transcript.exists() else None,
+            })
+    return chats
+
+
+def resolve(chats: list[dict], ident: str) -> list[dict]:
+    """Match a chat by either ID, in full or by prefix (with or without 'local_')."""
+    ident = ident.strip().lower()
+    bare = ident[6:] if ident.startswith("local_") else ident
+    out = []
+    for c in chats:
+        lid = c["local_id"].lower()
+        lid_bare = lid[6:] if lid.startswith("local_") else lid
+        if c["cli_id"].lower().startswith(bare) or lid_bare.startswith(bare):
+            out.append(c)
+    return out
+
+
+def current_chat(chats: list[dict], transcript: str | None) -> dict | None:
+    if not transcript:
+        return None
+    cli = Path(transcript).stem.lower()
+    matches = [c for c in chats if c["cli_id"].lower() == cli]
+    return max(matches, key=lambda c: c["last"]) if matches else None
+
+
+def load_config() -> dict:
+    import sync
+    return sync.load_config()
+
+
+def open_store(cfg: dict):
+    import sync
+    from store_git import GitStore
+    backend = cfg.get("backend") or {}
+    if backend.get("kind") != "github":
+        raise RuntimeError("only GitHub storage is built so far")
+    return GitStore(backend["remote"], sync.sync_home() / "cache" / "github").open()
+
+
+# ---------------------------------------------------------------- formatting
+
+def ago(ms: int) -> str:
+    if not ms:
+        return "?"
+    s = max(0, time.time() - ms / 1000)
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if s >= size:
+            return f"{int(s // size)}{unit} ago"
+    return "just now"
+
+
+def folder_name(cwd: str) -> str:
+    return Path(cwd).name if cwd else "?"
+
+
+def cut(text: str, n: int) -> str:
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def size(p: Path | None) -> str:
+    if not p:
+        return "missing"
+    b = p.stat().st_size
+    for unit in ("B", "KB", "MB", "GB"):
+        if b < 1024 or unit == "GB":
+            return f"{b:.0f} {unit}" if unit == "B" else f"{b:.1f} {unit}"
+        b /= 1024
+    return "?"
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_recent(args, chats):
+    here = current_chat(chats, args.transcript)
+    profile = here["profile"] if here else "main"
+    rows = [c for c in chats if c["profile"] == profile and not c["archived"]]
+    rows.sort(key=lambda c: c["last"], reverse=True)
+    rows = rows[: args.limit]
+    if not rows:
+        return "No chats found."
+    lines = [f"Recent chats ({profile} account). Use the ID with /sync-session <id>:", ""]
+    for c in rows:
+        mark = "  ← this chat" if here and c["local_id"] == here["local_id"] else ""
+        lines.append(f"  {c['cli_id'][:8]}  {cut(c['title'], 42):<42}  {cut(folder_name(c['cwd']), 18):<18}  {ago(c['last'])}{mark}")
+    return "\n".join(lines)
+
+
+def cmd_info(args, chats):
+    if args.id:
+        found = resolve(chats, args.id)
+        if not found:
+            return f"No chat matches '{args.id}'. Try /sync-session recent."
+        ids = {c["cli_id"] for c in found}
+        if len(ids) > 1:
+            return f"'{args.id}' matches {len(ids)} chats; type more of the ID."
+        c = max(found, key=lambda c: c["last"])
+    else:
+        c = current_chat(chats, args.transcript)
+        if not c:
+            return "Couldn't find this chat's left-panel entry."
+    synced = c["cli_id"] in (load_config().get("chats") or {})
+    return "\n".join([
+        f"Title    : {c['title']}",
+        f"Chat ID  : {c['cli_id']}",
+        f"Panel ID : {c['local_id']}",
+        f"Folder   : {c['cwd']}",
+        f"Account  : {c['profile']}",
+        f"History  : {c['transcript'] or 'not on this PC'} ({size(c['transcript'])})",
+        f"Synced   : {'yes ' + MARK if synced else 'no'}",
+    ])
+
+
+def cmd_list(args, chats):
+    synced = load_config().get("chats") or {}
+    if not synced:
+        return "No chats are synced yet. Run /sync-session in a chat to start."
+    by_id = {c["cli_id"]: c for c in chats}
+    lines = ["Synced chats:", ""]
+    for cli, meta in synced.items():
+        c = by_id.get(cli)
+        title = c["title"] if c else meta.get("title", "?")
+        lines.append(f"  {cli[:8]}  {cut(title, 42):<42}  {meta.get('project', '?')}")
+    return "\n".join(lines)
+
+
+def _pick(args, chats):
+    if args.id:
+        found = resolve(chats, args.id)
+        ids = {c["cli_id"] for c in found}
+        if len(ids) != 1:
+            return None, (f"No chat matches '{args.id}'." if not ids else
+                          f"'{args.id}' matches {len(ids)} chats; type more of the ID.")
+        return max(found, key=lambda c: c["last"]), None
+    c = current_chat(chats, args.transcript)
+    return c, (None if c else "Couldn't find this chat's left-panel entry.")
+
+
+def cmd_start(args, chats):
+    import sync
+    cfg = load_config()
+    key = sync.load_key()
+    if not cfg.get("device") or not key:
+        return "This PC isn't set up yet. Run /sync-session setup first."
+    chat, err = _pick(args, chats)
+    if err:
+        return err
+    if not chat["transcript"]:
+        return "This chat's history file isn't on this PC."
+    store = open_store(cfg)
+    result = sync.push_chat(store, key, cfg["device"], chat)
+    extras = sync.push_extras(store, key, cfg["device"], {sync.project_name(chat["cwd"]): chat["cwd"]},
+                              cfg.get("options") or {})
+    first = chat["cli_id"] not in (cfg.get("chats") or {})
+    cfg.setdefault("chats", {})[chat["cli_id"]] = {
+        "project": sync.project_name(chat["cwd"]), "folder": chat["cwd"],
+        "since": cfg.get("chats", {}).get(chat["cli_id"], {}).get("since") or sync.now()}
+    sync.save_config(cfg)
+    mb = result["bytes"] / 2**20
+    sent = (f"Uploaded {result['sent']} of {result['pieces']} pieces ({mb:.1f} MB, encrypted)."
+            if result["sent"] else "Nothing new to upload.")
+    if extras:
+        sent += f" Instructions/memory: {extras} uploaded."
+    head = f"{MARK} Syncing \"{chat['title']}\"." if first else f"{MARK} \"{chat['title']}\" is synced."
+    rename = "" if chat["title"].startswith(MARK) else f"\n@@title\t{chat['local_id']}\t{MARK} {chat['title']}"
+    return (f"{head}\n{sent}\n"
+            f"On your other PC: open the {sync.project_name(chat['cwd'])} folder and run /sync-session continue."
+            + rename)
+
+
+def cmd_continue(args, chats):
+    import sync
+    cfg = load_config()
+    key = sync.load_key()
+    if not cfg.get("device") or not key:
+        return "This PC isn't set up yet. Run /sync-session setup first."
+    here = current_chat(chats, args.transcript)
+    if not here:
+        return "Run this inside a chat in the project folder you want to continue in."
+    store = open_store(cfg)
+    have = set((cfg.get("chats") or {}).keys())
+    offer = sync.available_chats(store, key, cfg["device"], have)
+    folder = folder_name(here["cwd"])
+
+    if not args.id:
+        if args.json:
+            return json.dumps([{"id": m["id"], "title": m.get("title", "?"), "project": m.get("project", "?"),
+                                "writer": m.get("writer", "?"), "updated": m.get("updated", ""),
+                                "here": m.get("project") == folder} for m in offer])
+        if not offer:
+            return "No synced chats from your other devices are waiting."
+        lines = ["Synced chats from your other devices:", ""]
+        for m in offer:
+            where = "" if m.get("project") == folder else f"   (open the {m.get('project')} folder first)"
+            lines.append(f"  {m['id'][:8]}  {cut(m.get('title', '?'), 40):<40}  {m.get('writer', '?')}{where}")
+        lines += ["", "Continue one here with /sync-session continue <id>."]
+        return "\n".join(lines)
+
+    want = [m for m in offer if m["id"].lower().startswith(args.id.lower())]
+    if len(want) != 1:
+        return (f"No waiting chat matches '{args.id}'." if not want
+                else f"'{args.id}' matches {len(want)} chats; type more of the ID.")
+    m = want[0]
+    if m.get("project") != folder:
+        return (f"\"{m.get('title')}\" belongs to the {m.get('project')} project. "
+                f"Open that folder in Claude and run /sync-session continue there.")
+    account_dir = Path(os.environ.get("SESSION_SYNC_ACCOUNT_DIR") or here["entry"].parent)
+    got = sync.pull_chat(store, key, cfg["device"], m["id"], here["cwd"], account_dir)
+    cfg.setdefault("chats", {})[m["id"]] = {"project": m.get("project"), "folder": here["cwd"], "since": sync.now()}
+    sync.save_config(cfg)
+    return (f"{MARK} \"{got['title']}\" is ready on this PC ({got['bytes'] / 2**20:.1f} MB).\n"
+            f"Quit Claude from the tray icon and reopen it to see it in the left panel.")
+
+
+def followed(cfg: dict, chats: list[dict]) -> list[dict]:
+    """The chats this PC follows, with what the sync needs to know about each."""
+    out = []
+    for cid, meta in (cfg.get("chats") or {}).items():
+        mine = [c for c in chats if c["cli_id"] == cid]
+        here = [c for c in mine if c["cwd"] == meta.get("folder")] or mine
+        c = max(here, key=lambda c: c["last"]) if here else None
+        out.append({"cli_id": cid, "folder": meta.get("folder", ""), "cwd": meta.get("folder", ""),
+                    "project": meta.get("project", "?"), "title": c["title"] if c else meta.get("project", "?"),
+                    "entry": c["entry"] if c else None})
+    return out
+
+
+def _sync(args, chats, only_current: bool) -> tuple[list[tuple[dict, str]], int, int]:
+    import sync
+    cfg = load_config()
+    key = sync.load_key()
+    if not cfg.get("device") or not key:
+        return [], 0, 0
+    todo = followed(cfg, chats)
+    if only_current:
+        here = current_chat(chats, args.transcript)
+        todo = [f for f in todo if here and f["cli_id"] == here["cli_id"]]
+    if not todo:
+        return [], 0, 0
+    store = open_store(cfg)
+    results = []
+    for f in todo:
+        account_dir = Path(os.environ.get("SESSION_SYNC_ACCOUNT_DIR") or (f["entry"].parent if f["entry"] else "."))
+        try:
+            results.append((f, sync.sync_chat(store, key, cfg["device"], f, account_dir)))
+        except Exception as err:  # one chat failing doesn't stop the rest
+            results.append((f, f"error: {err}"))
+    projects = {f["project"]: f["folder"] for f in todo}
+    options = cfg.get("options") or {}
+    sent = sync.push_extras(store, key, cfg["device"], projects, options)
+    got = 0 if only_current else sync.pull_extras(store, key, cfg["device"], projects, options)
+    return results, sent, got
+
+
+SAYS = {
+    "sent": "uploaded",
+    "received": "new messages arrived (quit Claude from the tray and reopen to see them)",
+    "fork-kept-theirs": "both PCs added messages: kept the other PC's version, yours saved as a fork",
+    "fork-kept-mine": "both PCs added messages: kept yours, the other PC's saved as a fork",
+    "missing": "history file not on this PC",
+}
+
+
+def cmd_sync_all(args, chats, only_current=False):
+    results, sent, got = _sync(args, chats, only_current)
+    lines = [f"  {cut(f['title'], 40):<40}  {SAYS.get(r, r)}" for f, r in results if r != "same"]
+    if args.quiet:
+        return "\n".join(l.strip() for l in lines)
+    if not results:
+        return "No chats are synced on this PC yet."
+    extras = f"\nInstructions/memory: {sent} sent, {got} received." if (sent or got) else ""
+    return ("Synced chats:\n" + "\n".join(lines) if lines else "All synced chats are up to date.") + extras
+
+
+def cmd_opened(args, chats):
+    """Called when a chat opens: sync it, then tell Claude the rules (only for synced chats)."""
+    import sync
+    cfg = load_config()
+    here = current_chat(chats, args.transcript)
+    if not here or here["cli_id"] not in (cfg.get("chats") or {}) or not sync.load_key():
+        return ""
+    results, _, _ = _sync(args, chats, only_current=True)
+    pending = sync._read_json(sync.sync_home() / "pending.json", {})
+    warn = None
+    p = pending.get(here["cli_id"])
+    if p:
+        started = claude_app_started()
+        if started and started > p["at"]:
+            pending.pop(here["cli_id"])  # the app was restarted since: the view is fresh
+            sync._write_json(sync.sync_home() / "pending.json", pending)
+        else:
+            warn = (f"{MARK} This chat has newer messages from {p['from']} than this window shows. "
+                    f"Quit Claude from the tray and reopen before continuing, or the two copies will fork.")
+    store = open_store(cfg)
+    last = sync.read_manifest(store, sync.load_key()).get(here["cli_id"], {}).get("writer", "?")
+    project = cfg["chats"][here["cli_id"]].get("project", "?")
+    return json.dumps({"rules": sync.rules_text(cfg["device"], project, last), "warning": warn})
+
+
+def claude_app_started() -> str | None:
+    """When the Claude desktop app last started (UTC ISO), to know if its view is fresh."""
+    import subprocess
+    ps = ("$p = Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*WindowsApps*' } "
+          "| Sort-Object StartTime | Select-Object -First 1; if ($p) { $p.StartTime.ToUniversalTime().ToString('s') + '+00:00' }")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=15)
+        return r.stdout.strip() or None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def cmd_stop(args, chats):
+    import sync
+    cfg = load_config()
+    key = sync.load_key()
+    chat, err = _pick(args, chats)
+    if err:
+        return err
+    if chat["cli_id"] not in (cfg.get("chats") or {}):
+        return f"\"{chat['title']}\" isn't synced."
+    cfg["chats"].pop(chat["cli_id"])
+    sync.save_config(cfg)
+    store = open_store(cfg)
+    manifest = sync.read_manifest(store, key)
+    m = manifest.get(chat["cli_id"])
+    if m:
+        m["followers"] = [d for d in m.get("followers", []) if d != cfg["device"]]
+        if not m["followers"]:
+            m["stopped"] = True
+        sync.write_manifest(store, key, manifest)
+        store.publish(f"stop: {cfg['device']} stopped {chat['cli_id'][:8]}")
+    plain = chat["title"].removeprefix(MARK).strip()
+    rename = f"\n@@title\t{chat['local_id']}\t{plain}" if chat["title"].startswith(MARK) else ""
+    return f"Stopped syncing \"{plain}\". This PC keeps its copy." + rename
+
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+
+
+def cmd_setup(args, chats):
+    """Open the setup window as its own process; the chat only gets this note."""
+    import subprocess
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    exe = str(pythonw if pythonw.exists() else sys.executable)
+    argv = [exe, str(PLUGIN_ROOT / "core" / "setup_window.py"), str(PLUGIN_ROOT)]
+    flags = 0x00000008 | 0x00000200  # detached, own process group
+    try:
+        subprocess.Popen(argv, creationflags=flags | 0x01000000, close_fds=True)  # + break away from Claude's job
+    except OSError:
+        subprocess.Popen(argv, creationflags=flags, close_fds=True)
+    return ("The session-sync setup window is open (it may be behind this window).\n"
+            "Type your passphrase there, never in a chat.")
+
+
+def cmd_background(args, chats):
+    import desktop
+    stamp = __import__("time").strftime("%Y-%m-%d %H:%M:%S")
+    results, sent, got = _sync(args, chats, only_current=False)
+    notable = [(f, r) for f, r in results if r not in ("same", "sent")]
+    for f, r in notable:
+        if r == "received" or r.startswith("fork"):
+            desktop.toast(f"{MARK} {cut(f['title'], 60)}",
+                          f"{SAYS.get(r, r).capitalize()}. Quit Claude from the tray and reopen to see it.")
+    summary = ", ".join(f"{f['cli_id'][:8]}={r}" for f, r in results) or "nothing synced"
+    return f"[{stamp}] {summary}; extras sent {sent}, received {got}"
+
+
+def cmd_status(args, chats):
+    import desktop
+    import sync
+    cfg = load_config()
+    if not cfg.get("device"):
+        return "This PC isn't set up yet. Run /sync-session setup."
+    opts = cfg.get("options") or {}
+    on = [n for n, k in (("global CLAUDE.md", "global_claude_md"), ("project CLAUDE.md", "project_claude_md"),
+                         ("memory", "memory")) if opts.get(k)]
+    log = sync.sync_home() / "logs" / "sync.log"
+    last = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] if log.exists() else []
+    return "\n".join([
+        f"This device : {cfg['device']}",
+        f"Storage     : {(cfg.get('backend') or {}).get('remote', '?')}",
+        f"Synced chats: {len(cfg.get('chats') or {})}",
+        f"Also syncing: {', '.join(on) or 'chats only'}",
+        desktop.task_status(),
+        *(f"Last run    : {l}" for l in last),
+    ])
+
+
+def cmd_restart(args, chats):
+    import desktop
+    return desktop.restart_claude()
+
+
+def cmd_uninstall(args, chats):
+    import shutil
+    import desktop
+    import sync
+    desktop.remove_task()
+    shutil.rmtree(sync.sync_home(), ignore_errors=True)
+    return ("Removed the background task and this PC's session-sync settings and key.\n"
+            "Your chats stay where they are. You can now remove the plugin.")
+
+
+def cmd_dev_setup(args, chats):
+    """Test-only setup without the window: passphrase from SESSION_SYNC_PASSPHRASE."""
+    import sync
+    from store_git import GitStore
+    if not (args.remote and args.device and os.environ.get("SESSION_SYNC_PASSPHRASE")):
+        return "dev-setup needs --remote, --device and SESSION_SYNC_PASSPHRASE."
+    store = GitStore(args.remote, sync.sync_home() / "cache" / "github").open()
+    pw = os.environ["SESSION_SYNC_PASSPHRASE"]
+    joined = sync.storage_exists(store)
+    key = sync.join_storage(store, pw, args.device) if joined else sync.create_storage(store, pw, args.device)
+    cfg = load_config()
+    cfg.update(device=args.device, backend={"kind": "github", "remote": args.remote})
+    cfg.setdefault("options", {"global_claude_md": False, "project_claude_md": True, "memory": True})
+    sync.save_config(cfg)
+    sync.save_key(key)
+    return f"{'Joined' if joined else 'Created'} storage as {args.device}."
+
+
+HELP = """/sync-session: keep chosen chats in sync across your devices (no tokens used).
+
+  /sync-session              start syncing this chat (or update it)
+  /sync-session <id>         start syncing a chat by ID
+  /sync-session recent       your latest chats with their IDs
+  /sync-session info [id]    details of this chat (or one by ID)
+  /sync-session list         chats that are synced
+  /sync-session continue     pick a synced chat from another PC to continue here
+  /sync-session sync         bring every synced chat up to date now
+  /sync-session stop [id]    stop syncing this chat (this PC keeps its copy)
+  /sync-session setup        open the setup window (settings: same window)
+  /sync-session status       this PC's name, storage, background sync
+  /sync-session restart      quit and reopen Claude to show synced changes
+  /sync-session uninstall    remove the background task and this PC's settings"""
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="sync-session", add_help=False)
+    p.add_argument("command", nargs="?", default="start")
+    p.add_argument("id", nargs="?")
+    p.add_argument("--transcript")
+    p.add_argument("--limit", type=int, default=15)
+    p.add_argument("--remote")
+    p.add_argument("--device")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--quiet", action="store_true")
+    args, _ = p.parse_known_args(argv)
+
+    chats = load_chats()
+    handlers = {"start": cmd_start, "recent": cmd_recent, "info": cmd_info, "list": cmd_list,
+                "continue": cmd_continue, "stop": cmd_stop, "sync": cmd_sync_all,
+                "sync-this": lambda a, c: cmd_sync_all(a, c, only_current=True),
+                "opened": cmd_opened, "setup": cmd_setup, "settings": cmd_setup, "status": cmd_status,
+                "background": cmd_background, "restart": cmd_restart, "uninstall": cmd_uninstall,
+                "dev-setup": cmd_dev_setup}
+    cmd = args.command.lower()
+    if cmd not in handlers and cmd not in ("help", "-h", "--help") and resolve(chats, cmd):
+        args.id, cmd = args.command, "start"  # /sync-session <id>
+    try:
+        if cmd in ("help", "-h", "--help"):
+            out = HELP
+        elif cmd in handlers:
+            out = handlers[cmd](args, chats)
+        else:
+            out = f"'{args.command}' isn't built yet.\n\n{HELP}"
+    except Exception as err:  # shown to the person, never a raw traceback
+        out = f"session-sync: {err}"
+    sys.stdout.write(out + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    raise SystemExit(main(sys.argv[1:]))
