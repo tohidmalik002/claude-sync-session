@@ -125,14 +125,14 @@ export const register: Register = on => {
       if (here.length > 4) options.push('Show all')
       let picked: string
       try {
-        picked = await $.ui.ask('Which synced session should continue on this PC?', { options, header: 'Continue' })
+        picked = await $.ui.ask('Which synced session should continue here?', { options, header: 'Continue' })
       } catch {
         return done('No session picked.')
       }
       const chosen = shown.find(w => label(w) === picked)
       if (!chosen) return done(await core($, ['continue']))
       const result = await core($, ['continue', chosen.id])
-      if (result.includes('is ready on this PC')) void offerRestart($, 'The session is ready.')
+      if (/ is ready (on this PC|in this profile) \(/.test(result)) void offerRestart($, 'The session is ready.')
       return done(result)
     }
 

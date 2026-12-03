@@ -37,7 +37,7 @@ A small window opens (your passphrase is typed there, never in a session):
 | Command | What it does |
 |---|---|
 | `/sync-session` | Start syncing this session (its title gets 🔃 at the front) |
-| `/sync-session continue` | On another PC, in the same project folder: pick a synced session to continue here |
+| `/sync-session continue` | On another PC, or in another Claude profile on the same PC, in the same project folder: pick a synced session to continue here |
 | `/sync-session sync` | Bring every synced session up to date now |
 | `/sync-session stop` | Stop syncing this session; each PC keeps its copy |
 | `/sync-session list` / `recent` / `info` | Synced sessions / your latest sessions with IDs / one session's details |
@@ -51,6 +51,8 @@ Syncing happens inside Claude, with nothing running in the background: a session
 The desktop app only shows sessions and messages that arrived from another PC **after it is fully restarted** (quit from the tray icon and reopen), so the plugin offers to do that for you, and always asks first.
 
 If both PCs added messages before syncing, the longer history stays the session and the other is kept as a separate "(fork, …)" session. Nothing is lost.
+
+**Several Claude windows on one PC** (e.g. [Multi Claude Desktop](https://github.com/tohidmalik002/multi-claude-desktop) profiles): each has its own left panel, so run `/sync-session continue` in the other window to add a synced session there. Both windows use the same history file, so use the session in one window at a time, and restart a window before going back to it.
 
 ## Good habits
 

@@ -78,12 +78,49 @@ def resolve(chats: list[dict], ident: str) -> list[dict]:
     return out
 
 
+def same_path(a, b) -> bool:
+    norm = lambda p: os.path.normcase(os.path.normpath(str(p)))
+    return bool(a and b) and norm(a) == norm(b)
+
+
+def this_panel(chats: list[dict]) -> Path | None:
+    """The folder behind this window's left panel. One PC can run several Claude windows
+    (profiles), each with its own panel; Claude's own variables say which one called us."""
+    host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
+    for c in chats:
+        if host and c["local_id"] == host:
+            return c["entry"].parent
+    # A session too new to be in the panel yet: work it out from the profile and account.
+    exe = os.environ.get("CLAUDE_CODE_EXECPATH")
+    account = os.environ.get("CLAUDE_CODE_ACCOUNT_UUID")
+    org = os.environ.get("CLAUDE_CODE_ORGANIZATION_UUID")
+    if not (host and exe and account and org):
+        return None
+    parents = [os.path.normcase(str(p)) for p in Path(exe).parents]
+    roots = account_roots()
+    root = next((d for name, d in roots if name != "main" and os.path.normcase(str(d.parent)) in parents), None)
+    root = root or next((d for name, d in roots if name == "main"), None)
+    panel = root / account / org if root else None
+    return panel if panel and panel.is_dir() else None
+
+
+def this_profile(args, chats) -> Path | None:
+    """This window's profile folder, or None for the Claude app opened directly."""
+    here = current_chat(chats, args.transcript)
+    panel = this_panel(chats) or (here["entry"].parent if here else None)
+    for name, root in account_roots():
+        if name != "main" and panel and same_path(panel.parent.parent, root):
+            return root.parent
+    return None
+
+
 def current_chat(chats: list[dict], transcript: str | None) -> dict | None:
     if not transcript:
         return None
     cli = Path(transcript).stem.lower()
     matches = [c for c in chats if c["cli_id"].lower() == cli]
-    return max(matches, key=lambda c: c["last"]) if matches else None
+    panel = this_panel(chats)  # the same session can be in several profiles' panels
+    return max(matches, key=lambda c: (same_path(c["entry"].parent, panel), c["last"])) if matches else None
 
 
 def folder_session(chats: list[dict], cwd: str) -> dict | None:
@@ -259,6 +296,33 @@ def cmd_start(args, chats):
             + rename)
 
 
+def other_profiles(cfg: dict, chats: list[dict], cwd: str, panel: Path) -> list[dict]:
+    """Synced sessions of this folder that are on this PC, but only in another profile's panel."""
+    out = []
+    for cid in (cfg.get("chats") or {}):
+        mine = [c for c in chats if c["cli_id"] == cid and c["transcript"] and same_path(c["cwd"], cwd)]
+        if mine and not any(same_path(c["entry"].parent, panel) for c in mine):
+            out.append(max(mine, key=lambda c: c["last"]))
+    return sorted(out, key=lambda c: c["last"], reverse=True)
+
+
+def profile_label(chat: dict) -> str:
+    return "main Claude app" if chat["profile"] == "main" else chat["profile"]
+
+
+def add_to_panel(chat: dict, panel: Path) -> str:
+    """Show another profile's session in this one's left panel. Both use the same history file."""
+    import sync
+    import uuid
+    d = sync._sidebar_for_here(chat["entry"].read_bytes(), chat["cwd"])
+    d["sessionId"] = f"local_{uuid.uuid4()}"  # its own panel ID, so the two entries never mix
+    (panel / f"{d['sessionId']}.json").write_text(json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+    return (f"{MARK} \"{plain_title(chat['title'])}\" is ready in this profile (from {profile_label(chat)}).\n"
+            f"Quit this Claude window from its tray icon and reopen it to see it in the left panel.\n"
+            f"Use it in one window at a time: before going back to {profile_label(chat)}, restart that window too, "
+            f"or it won't know the new messages.")
+
+
 def cmd_continue(args, chats):
     import sync
     cfg = load_config()
@@ -269,6 +333,12 @@ def cmd_continue(args, chats):
     if not here:
         return ("Run this inside a Claude desktop app session, opened in the project folder you want to "
                 "continue in.")
+    account_dir = Path(os.environ.get("SESSION_SYNC_ACCOUNT_DIR") or this_panel(chats) or here["entry"].parent)
+    local = other_profiles(cfg, chats, here["cwd"], account_dir)
+    if args.id:
+        picked = [c for c in local if c["cli_id"].lower().startswith(args.id.lower())]
+        if len(picked) == 1:
+            return add_to_panel(picked[0], account_dir)
     store = open_store(cfg)
     have = set((cfg.get("chats") or {}).keys())
     offer = sync.available_chats(store, key, cfg["device"], have)
@@ -276,12 +346,16 @@ def cmd_continue(args, chats):
 
     if not args.id:
         if args.json:
-            return json.dumps([{"id": m["id"], "title": m.get("title", "?"), "project": m.get("project", "?"),
-                                "writer": m.get("writer", "?"), "updated": m.get("updated", ""),
-                                "here": m.get("project") == folder} for m in offer])
-        if not offer:
-            return "No synced sessions from your other devices are waiting."
-        lines = ["Synced sessions from your other devices:", ""]
+            return json.dumps([{"id": c["cli_id"], "title": c["title"], "project": folder,
+                                "writer": profile_label(c), "updated": "", "here": True} for c in local]
+                              + [{"id": m["id"], "title": m.get("title", "?"), "project": m.get("project", "?"),
+                                  "writer": m.get("writer", "?"), "updated": m.get("updated", ""),
+                                  "here": m.get("project") == folder} for m in offer])
+        if not offer and not local:
+            return "No synced sessions from your other devices or profiles are waiting."
+        lines = ["Synced sessions from your other devices and profiles:", ""]
+        for c in local:
+            lines.append(f"  {c['cli_id'][:8]}  {cut(c['title'], 40):<40}  {profile_label(c)}")
         for m in offer:
             where = "" if m.get("project") == folder else f"   (open the {m.get('project')} folder first)"
             lines.append(f"  {m['id'][:8]}  {cut(m.get('title', '?'), 40):<40}  {m.get('writer', '?')}{where}")
@@ -296,7 +370,6 @@ def cmd_continue(args, chats):
     if m.get("project") != folder:
         return (f"\"{m.get('title')}\" belongs to the {m.get('project')} project. "
                 f"Open that folder in Claude and run /sync-session continue there.")
-    account_dir = Path(os.environ.get("SESSION_SYNC_ACCOUNT_DIR") or here["entry"].parent)
     got = retrying(store, lambda: sync.pull_chat(store, key, cfg["device"], m["id"], here["cwd"], account_dir))
     cfg.setdefault("chats", {})[m["id"]] = {"project": m.get("project"), "folder": here["cwd"], "since": sync.now()}
     sync.save_config(cfg)
@@ -310,10 +383,11 @@ def cmd_continue(args, chats):
 def followed(cfg: dict, chats: list[dict]) -> list[dict]:
     """The sessions this PC follows, with what the sync needs to know about each."""
     out = []
+    panel = this_panel(chats)
     for cid, meta in (cfg.get("chats") or {}).items():
         mine = [c for c in chats if c["cli_id"] == cid]
         here = [c for c in mine if c["cwd"] == meta.get("folder")] or mine
-        c = max(here, key=lambda c: c["last"]) if here else None
+        c = max(here, key=lambda c: (same_path(c["entry"].parent, panel), c["last"])) if here else None
         out.append({"cli_id": cid, "folder": meta.get("folder", ""), "cwd": meta.get("folder", ""),
                     "project": meta.get("project", "?"), "title": c["title"] if c else meta.get("project", "?"),
                     "entry": c["entry"] if c else None, "local_id": c["local_id"] if c else None})
@@ -392,7 +466,7 @@ def cmd_opened(args, chats):
         with sync.sync_lock(wait=30):
             remove_old_background()
             _sync(args, chats, only_current=True)
-            warn = _pending_warning(cfg, here["cli_id"])
+            warn = _pending_warning(cfg, here["cli_id"], this_profile(args, chats))
             store = open_store(cfg)
             last = sync.read_manifest(store, sync.load_key()).get(here["cli_id"], {}).get("writer", "?")
     except sync.Busy:  # still brief Claude; the other run does the syncing
@@ -404,7 +478,7 @@ def cmd_opened(args, chats):
     return json.dumps({"rules": rules, "warning": warn})
 
 
-def _pending_warning(cfg: dict, cid: str) -> str | None:
+def _pending_warning(cfg: dict, cid: str, profile: Path | None = None) -> str | None:
     import sync
     path = sync.sync_home() / "pending.json"
     pending = sync._read_json(path, {})
@@ -415,7 +489,7 @@ def _pending_warning(cfg: dict, cid: str) -> str | None:
         pending.pop(cid)
         sync._write_json(path, pending)
         return None
-    started = claude_app_started()
+    started = claude_app_started(profile)
     if started and started > p["at"]:
         pending.pop(cid)  # the app was restarted since: the view is fresh
         sync._write_json(path, pending)
@@ -424,11 +498,12 @@ def _pending_warning(cfg: dict, cid: str) -> str | None:
             f"Quit Claude from the tray and reopen before continuing, or the two copies will fork.")
 
 
-def claude_app_started() -> str | None:
-    """When the Claude desktop app last started (UTC ISO), to know if its view is fresh."""
+def claude_app_started(profile: Path | None = None) -> str | None:
+    """When this profile's Claude window last started (UTC ISO), to know if its view is fresh."""
     import subprocess
-    ps = ("$p = Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*WindowsApps*' } "
-          "| Sort-Object StartTime | Select-Object -First 1; if ($p) { $p.StartTime.ToUniversalTime().ToString('s') + '+00:00' }")
+    import desktop
+    ps = (desktop.find_window(profile) + "$p = Find-Window | Sort-Object CreationDate | Select-Object -First 1; "
+          "if ($p) { $p.CreationDate.ToUniversalTime().ToString('s') + '+00:00' }")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=15)
         return r.stdout.strip() or None
@@ -543,7 +618,7 @@ def cmd_status(args, chats):
 
 def cmd_restart(args, chats):
     import desktop
-    return desktop.restart_claude()
+    return desktop.restart_claude(this_profile(args, chats))
 
 
 def claude_cli() -> list[str] | None:
@@ -637,7 +712,7 @@ HELP = """/sync-session: keep chosen sessions in sync across your devices (no to
   /sync-session recent       your latest sessions with their IDs
   /sync-session info [id]    details of this session (or one by ID)
   /sync-session list         sessions that are synced
-  /sync-session continue     pick a synced session from another PC to continue here
+  /sync-session continue     pick a synced session from another PC or profile to continue here
   /sync-session sync         bring every synced session up to date now
   /sync-session stop [id]    stop syncing this session (this PC keeps its copy)
   /sync-session setup        open the setup window (settings: same window)

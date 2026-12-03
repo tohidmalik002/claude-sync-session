@@ -5,8 +5,11 @@ pasting it into the script, so titles with quotes can't break or inject.
 """
 from __future__ import annotations
 
+import base64
 import os
+import re
 import subprocess
+from pathlib import Path
 
 TASK_PATH = "\\session-sync\\"
 TASK_NAME = "pull"
@@ -36,23 +39,46 @@ def remove_task() -> None:
 
 # ---------------------------------------------------------------- restart the app
 
-RESTART = (
-    "Start-Sleep -Seconds 4;"
-    "$p = Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*WindowsApps*' };"
-    "$p | ForEach-Object { [void]$_.CloseMainWindow() };"
-    "Start-Sleep -Seconds 6;"
-    "Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*WindowsApps*' } | Stop-Process -Force;"
-    "Start-Sleep -Seconds 2;"
-    "Start-Process ('shell:AppsFolder\\' + $env:SS_APP)"
-)
+def _quoted(text) -> str:
+    return "'" + str(text).replace("'", "''") + "'"
 
 
-def restart_claude() -> str:
-    """Quit and reopen the Claude app from a helper outside the app, so it survives the quit."""
-    script = RESTART.replace("$env:SS_APP", f"'{APP_ID}'")
-    cmd = f'powershell -NoProfile -WindowStyle Hidden -Command "{script}"'
+def find_window(profile: Path | None) -> str:
+    """PowerShell defining Find-Window: the app process of one profile, or of the Claude app
+    opened directly (None). Other profiles' windows never match."""
+    if profile:
+        pattern = '--user-data-dir="?' + re.escape(str(profile)) + r'\\?("|\s|$)'
+        test = f"$_.CommandLine -match {_quoted(pattern)}"
+    else:
+        test = "$_.CommandLine -notmatch '--user-data-dir='"
+    return ("function Find-Window { Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Where-Object { "
+            "$_.ExecutablePath -like '*WindowsApps*' -and $_.CommandLine -and $_.CommandLine -notmatch '--type=' "
+            f"-and {test} }} }}; ")
+
+
+def restart_script(profile: Path | None) -> str:
+    if profile:  # the same arguments Multi Claude Desktop starts a profile with
+        alias = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WindowsApps" / "claude-desktop.exe"
+        arguments = f'"--user-data-dir={profile}" --claude-first-party-sign-in --restarted-by-app'
+        start = f"Start-Process -FilePath {_quoted(alias)} -ArgumentList {_quoted(arguments)}"
+    else:
+        start = f"Start-Process {_quoted('shell:AppsFolder' + chr(92) + APP_ID)}"
+    return (find_window(profile) +
+            "Start-Sleep -Seconds 4; "
+            "Find-Window | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; "
+            "if ($p) { [void]$p.CloseMainWindow() } }; "
+            "Start-Sleep -Seconds 6; "
+            "Find-Window | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; "
+            "Start-Sleep -Seconds 2; " + start)
+
+
+def restart_claude(profile: Path | None = None) -> str:
+    """Quit and reopen this Claude window from a helper outside the app, so it survives the quit.
+    Windows of other profiles stay open."""
+    encoded = base64.b64encode(restart_script(profile).encode("utf-16-le")).decode()
+    cmd = f"powershell -NoProfile -WindowStyle Hidden -EncodedCommand {encoded}"
     r = _ps("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$env:SS_CMD};"
             "$r.ReturnValue", {"SS_CMD": cmd})
     if r.stdout.strip() != "0":
         raise RuntimeError(f"couldn't start the restart helper: {(r.stderr or r.stdout).strip()[:200]}")
-    return "Claude will quit and reopen in a few seconds."
+    return "This Claude window will quit and reopen in a few seconds."
