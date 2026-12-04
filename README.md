@@ -1,6 +1,8 @@
 # session-sync
 
-A Claude Code plugin that keeps chosen Claude Code sessions in sync across your devices. Type `/sync-session` in a session on one PC and continue it on another: its history, title and place in the desktop app's left panel follow you, in both directions, until you stop it.
+**Sync Claude Code sessions between your PCs: start on one computer, continue on another.**
+
+session-sync is a Claude Code plugin that keeps chosen Claude Code sessions in sync across your devices. Type `/sync-session` in a session on one PC and continue it on another: its history, title and place in the desktop app's left panel follow you, in both directions, until you stop it.
 
 - **No tokens used.** Every command and every sync is answered by the plugin and a small Python script, never by the model. It works even when your usage limit is reached.
 - **Encrypted.** Sessions are split into pieces, compressed and encrypted on your PC (AES-256-GCM, key from your passphrase via scrypt) before upload. The storage only ever sees scrambled files.
@@ -58,6 +60,21 @@ If both PCs added messages before syncing, the longer history stays the session 
 
 - Commit and push your code before switching PCs; `git pull` on the other one. The plugin syncs sessions, not code.
 - Continue a session on one PC at a time.
+
+## FAQ
+
+**How do I continue a Claude Code session on another computer?** Install and set up session-sync on both PCs with the same passphrase. Run `/sync-session` in the session, then run `/sync-session continue` in the same project on the other PC.
+
+**Does it use Claude tokens?** No. The plugin does the syncing, not the model.
+
+**Does it sync my code?** No, only sessions and the notes you choose in setup. Use git for your code.
+
+**Does it work on macOS or Linux?** Not yet. It needs Windows.
+
+## Also by me
+
+- [**session-path**](https://github.com/tohidmalik002/session-path), to find the current session's ID and transcript file.
+- [**Multi Claude Desktop**](https://github.com/tohidmalik002/multi-claude-desktop), to run several Claude accounts side by side on Windows.
 
 ## Tests
 
