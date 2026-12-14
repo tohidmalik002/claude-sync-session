@@ -17,6 +17,7 @@ CLAUDE_DIR = HOME / ".claude"
 PROJECTS_DIR = CLAUDE_DIR / "projects"
 SYNC_HOME = HOME / ".claude-sync"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import python_env  # noqa: E402
 from marks import MARK, marked_title, plain_title  # noqa: E402
 
 
@@ -546,17 +547,12 @@ def setup_missing() -> list[str]:
     """What this PC lacks for setup, as fix-it lines. Installs the one Python package itself."""
     import importlib.util
     import shutil
-    import subprocess
     missing = []
     if importlib.util.find_spec("tkinter") is None:
         missing.append("Python's tkinter is missing: reinstall Python from python.org with "
                        "\"tcl/tk and IDLE\" ticked.")
-    if importlib.util.find_spec("cryptography") is None:
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--quiet", "cryptography"],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
-            missing.append("Couldn't install the Python package cryptography. Run:  "
-                           f"\"{sys.executable}\" -m pip install cryptography")
+    if importlib.util.find_spec("cryptography") is None and not python_env.install_cryptography():
+        missing.append(f"Couldn't install the Python package cryptography. Run:  {python_env.install_command()}")
     if not shutil.which("git"):
         missing.append("git isn't installed. Run:  winget install Git.Git")
     if not shutil.which("gh"):
@@ -792,6 +788,8 @@ def main(argv: list[str]) -> int:
         else:
             out = f"'{args.command}' isn't built yet.\n\n{HELP}"
     except Exception as err:  # shown to the person, never a raw traceback
+        if isinstance(err, ModuleNotFoundError) and err.name == "cryptography":
+            return python_env.rerun(argv, automatic=cmd == "opened" or args.quiet)
         out = f"session-sync: {err}"
     sys.stdout.write(out + "\n")
     return 0
